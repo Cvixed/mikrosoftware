@@ -10,16 +10,15 @@
 #define LED_SWAP_PA2_PA3    1U
 #endif
 
-#define I2C_TIMEOUT         10000U
+#define I2C_TIMEOUT         1500U       /* <0.4 ms fail-fast guard @ 16 MHz */
 #define LED_ALL_SET_BSRR    0x0000001EUL /* PA1..PA4 HIGH */
 #define LED_ALL_RST_BSRR    0x001E0000UL /* PA1..PA4 LOW  */
 #define BUZ_SET             (1UL << 5)
 #define BUZ_RST             (1UL << 21)
-#define BTN_START_MASK      (1UL << 10) /* PB10 = Start/Reset */
 #define BTN_ALL_MASK        0x0000F400UL /* PB10, PB12..PB15 */
 #define BTN_START_ID        4U
 #define MAX_PAT             32U
-#define DEBOUNCE_MS         10U
+#define DEBOUNCE_MS         8U          /* Per-pin 8 ms non-blocking debounce */
 #define TIMEOUT_MS          5000U
 #define LFSR_POLY           0x80200003UL
 
@@ -51,11 +50,16 @@ static const uint32_t led_pin_map[4] = {
 };
 #endif
 
-static volatile uint32_t ms_tick, st_timer, in_timeout, buz_timer, led_timer;
-static volatile uint32_t btn_cand_ts, btn_ts_us;
-static volatile uint8_t  deb_cnt, deb_state, btn_flag, btn_id;
+/* Channels 0..3 = PB12..PB15, Channel 4 = PB10 (Start/Reset) */
+static const uint16_t btn_pin_mask[5] = {
+    (1U << 12), (1U << 13), (1U << 14), (1U << 15), (1U << 10)
+};
 
-static uint8_t  lcd_addr = 0x4EU, lcd_ok;/* Auto-probed: 0x27 (0x4E) or 0x3F (0x7E) */
+static volatile uint32_t ms_tick, st_timer, in_timeout, buz_timer, led_timer;
+static volatile uint32_t cand_ts[5], btn_ts_us;
+static volatile uint8_t  btn_cnt[5], btn_stable, btn_flag, btn_id;
+
+static uint8_t  lcd_addr = 0x4EU, lcd_ok;
 static uint32_t rt_start_us, rt_us, lfsr = 0xA5C35A3CUL;
 static State_t  state = ST_IDLE;
 static uint8_t  st_entry = 1U, sub_step, level = 1U, score, hi_score;
@@ -68,7 +72,6 @@ static void delay_us(uint32_t us) {
 }
 
 static void i2c_bus_recover(void) {
-    /* Clock PB6 (SCL) up to 16x in Open-Drain Output to free stuck SDA slave */
     GPIOB->OTYPER |= 0x000000C0UL;
     GPIOB->PUPDR  &= ~0x0000F000UL;
     GPIOB->BSRR    = (1UL << 6) | (1UL << 7);
@@ -76,12 +79,12 @@ static void i2c_bus_recover(void) {
     delay_us(10U);
     for (uint8_t i = 0U; i < 16U; i++) {
         if ((GPIOB->IDR & (1UL << 7)) != 0U) break;
-        GPIOB->BSRR = (1UL << 22); delay_us(6U); /* SCL LOW */
-        GPIOB->BSRR = (1UL << 6);  delay_us(6U); /* SCL HIGH */
+        GPIOB->BSRR = (1UL << 22); delay_us(5U);
+        GPIOB->BSRR = (1UL << 6);  delay_us(5U);
     }
-    GPIOB->BSRR = (1UL << 23); delay_us(6U);     /* SDA LOW */
-    GPIOB->BSRR = (1UL << 6);  delay_us(6U);     /* SCL HIGH */
-    GPIOB->BSRR = (1UL << 7);  delay_us(6U);     /* STOP: SDA HIGH */
+    GPIOB->BSRR = (1UL << 23); delay_us(5U);
+    GPIOB->BSRR = (1UL << 6);  delay_us(5U);
+    GPIOB->BSRR = (1UL << 7);  delay_us(5U);
 }
 
 static void hw_init(void) {
@@ -98,7 +101,7 @@ static void hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;                      (void)RCC->APB2ENR;
     __DSB();
 
-    /* Start TIM2 first so delay_us() is available for I2C bus recovery */
+    /* TIM2: 32-bit 1 us free-running */
     TIM2->CR1 = 0U; TIM2->PSC = 15U; TIM2->ARR = 0xFFFFFFFFUL;
     TIM2->EGR = TIM_EGR_UG; TIM2->SR = 0U; TIM2->CR1 = TIM_CR1_CEN;
 
@@ -109,7 +112,6 @@ static void hw_init(void) {
     GPIOA->PUPDR  &= ~0x00000FFCUL;
     GPIOA->BSRR    = LED_ALL_RST_BSRR | BUZ_RST;
 
-    /* Recover any stuck I2C slave before switching PB6/PB7 to AF4 */
     i2c_bus_recover();
 
     /* GPIOB: PB6/PB7 AF4 Open-Drain (I2C1), PB10 & PB12..15 Input Pull-Up */
@@ -134,7 +136,7 @@ static void hw_init(void) {
     SYSCFG->EXTICR[3] = (SYSCFG->EXTICR[3] & ~0x0000FFFFUL) | 0x00001111UL;
     EXTI->RTSR &= ~BTN_ALL_MASK;
     EXTI->FTSR |=  BTN_ALL_MASK;
-    EXTI->PR    =  BTN_ALL_MASK;        /* W1C clear stale pending */
+    EXTI->PR    =  BTN_ALL_MASK;
     EXTI->IMR  |=  BTN_ALL_MASK;
 
     NVIC_SetPriority(TIM3_IRQn, 1U);      NVIC_EnableIRQ(TIM3_IRQn);
@@ -175,7 +177,7 @@ static void buzzer_stop(void) {
     GPIOA->BSRR = BUZ_RST;
 }
 
-/* --- I2C1 (100 kHz, Auto-Address Probe, Timeout-Guarded) & HD44780 4-Bit LCD --- */
+/* --- I2C1 (100 kHz, Fail-Fast Timeout-Guarded) & HD44780 4-Bit LCD --- */
 static void i2c1_init(void) {
     I2C1->CR1 = I2C_CR1_SWRST; delay_us(5U); I2C1->CR1 = 0U;
     I2C1->CR2 = 16U; I2C1->OAR1 = (1U << 14);
@@ -184,7 +186,7 @@ static void i2c1_init(void) {
 }
 
 static void i2c_wait_stop(void) {
-    for (uint32_t g = 2000U; (I2C1->CR1 & I2C_CR1_STOP) != 0U && g > 0U; g--) { }
+    for (uint32_t g = 800U; (I2C1->CR1 & I2C_CR1_STOP) != 0U && g > 0U; g--) { }
 }
 
 static uint8_t i2c_wait_sr1(uint32_t flag) {
@@ -196,18 +198,20 @@ static uint8_t i2c_wait_sr1(uint32_t flag) {
             return 1U;
         }
     }
-    I2C1->CR1 |= I2C_CR1_STOP; i2c1_init(); return 1U;
+    I2C1->CR1 |= I2C_CR1_STOP; i2c1_init();
+    lcd_ok = 0U;                                /* Disable slow retries on dead bus */
+    return 1U;
 }
 
 static uint8_t i2c1_write(uint8_t data) {
     for (uint32_t g = I2C_TIMEOUT; (I2C1->SR2 & I2C_SR2_BUSY) != 0U; g--) {
-        if (g == 1U) { i2c1_init(); return 1U; }
+        if (g == 1U) { i2c1_init(); lcd_ok = 0U; return 1U; }
     }
     I2C1->CR1 |= I2C_CR1_START;
     if (i2c_wait_sr1(I2C_SR1_SB)) return 1U;
     I2C1->DR = lcd_addr;
     if (i2c_wait_sr1(I2C_SR1_ADDR)) return 1U;
-    (void)I2C1->SR1; (void)I2C1->SR2;           /* Mandatory ADDR clear */
+    (void)I2C1->SR1; (void)I2C1->SR2;
     if (i2c_wait_sr1(I2C_SR1_TXE)) return 1U;
     I2C1->DR = data;
     if (i2c_wait_sr1(I2C_SR1_BTF)) return 1U;
@@ -217,16 +221,15 @@ static uint8_t i2c1_write(uint8_t data) {
 
 static uint8_t i2c1_probe(uint8_t addr8) {
     lcd_addr = addr8;
-    return (i2c1_write(0x08U) == 0U) ? 1U : 0U; /* Idle byte (BL=1, E=0) */
+    return (i2c1_write(0x08U) == 0U) ? 1U : 0U;
 }
 
 static uint8_t lcd_nib(uint8_t nib, uint8_t rs) {
-    uint8_t v = (uint8_t)((nib & 0xF0U) | rs | 0x08U); /* P3 = BL */
+    uint8_t v = (uint8_t)((nib & 0xF0U) | rs | 0x08U);
     if (i2c1_write(v)) return 1U;
-    if (i2c1_write((uint8_t)(v | 0x04U))) return 1U;     /* P2 = E HIGH */
-    delay_us(2U);
-    if (i2c1_write(v)) return 1U;                        /* E LOW */
-    delay_us(20U);
+    if (i2c1_write((uint8_t)(v | 0x04U))) return 1U;
+    delay_us(1U);
+    if (i2c1_write(v)) return 1U;
     return 0U;
 }
 
@@ -248,26 +251,26 @@ static void lcd_detect_addr(void) {
 }
 
 static void lcd_init(void) {
-    delay_us(100000U);                          /* 100 ms LCD 5V power settle */
+    delay_us(45000U);                           /* >40 ms HD44780 power settle */
     lcd_detect_addr();
     if (!lcd_ok) return;
-    (void)i2c1_write(0x08U); delay_us(20000U);  /* Backlight ON, E=0 */
+    (void)i2c1_write(0x08U); delay_us(15000U);
     (void)lcd_nib(0x30U, 0U); delay_us(5000U);
     (void)lcd_nib(0x30U, 0U); delay_us(200U);
     (void)lcd_nib(0x30U, 0U); delay_us(200U);
-    (void)lcd_nib(0x20U, 0U);                   /* Switch to 4-bit mode */
-    (void)lcd_byte(0x28U, 0U);                  /* 4-bit, 2-line, 5x8 */
-    (void)lcd_byte(0x08U, 0U);                  /* Display OFF */
-    (void)lcd_byte(0x01U, 0U); delay_us(4000U); /* Clear (clone-safe 4 ms) */
-    (void)lcd_byte(0x06U, 0U);                  /* Entry mode increment */
-    (void)lcd_byte(0x0CU, 0U);                  /* Display ON, cursor OFF */
+    (void)lcd_nib(0x20U, 0U);
+    (void)lcd_byte(0x28U, 0U);
+    (void)lcd_byte(0x08U, 0U);
+    (void)lcd_byte(0x01U, 0U); delay_us(4000U);
+    (void)lcd_byte(0x06U, 0U);
+    (void)lcd_byte(0x0CU, 0U);
 }
 
 static void lcd_row(uint8_t r, const char *s) {
     if (!lcd_ok) return;
-    if (lcd_byte((uint8_t)(0x80U | (r ? 0x40U : 0x00U)), 0U)) return;
+    if (lcd_byte((uint8_t)(0x80U | (r ? 0x40U : 0x00U)), 0U)) { lcd_ok = 0U; return; }
     for (uint8_t i = 0U; i < 16U; i++) {
-        if (lcd_byte((uint8_t)(*s ? *s++ : ' '), 1U)) return;
+        if (lcd_byte((uint8_t)(*s ? *s++ : ' '), 1U)) { lcd_ok = 0U; return; }
     }
 }
 
@@ -311,13 +314,13 @@ static void lcd_progress(uint8_t show_rt) {
     lcd_row(1U, buf);
 }
 
-/* --- Interrupt Service Routines (Zero Blocking, Zero I2C, < 3 us) --- */
+/* --- Interrupt Service Routines (Independent Per-Pin Debounce, < 3 us) --- */
 void EXTI15_10_IRQHandler(void) {
     uint32_t ts = TIM2->CNT, pr = EXTI->PR & BTN_ALL_MASK;
     if (pr != 0U) {
         EXTI->PR = pr;                          /* Strict W1C */
-        if (deb_state == 0U) {
-            btn_cand_ts = ts; deb_cnt = DEBOUNCE_MS; deb_state = 1U;
+        for (uint8_t k = 0U; k < 5U; k++) {
+            if ((pr & btn_pin_mask[k]) != 0U) cand_ts[k] = ts;
         }
     }
     __DSB();
@@ -337,22 +340,25 @@ void TIM3_IRQHandler(void) {
         GPIOA->BSRR = BUZ_RST;
     }
 
-    if (deb_state == 1U && --deb_cnt == 0U) {   /* 20 ms press validation */
-        uint32_t low = (~GPIOB->IDR) & BTN_ALL_MASK;
-        if (low != 0U) {
-            btn_id    = (low & BTN_START_MASK) ? BTN_START_ID : (uint8_t)__builtin_ctz((low >> 12) & 0x0FU);
-            btn_ts_us = btn_cand_ts;
-            btn_flag  = 1U;
-            deb_cnt   = DEBOUNCE_MS;
-            deb_state = 2U;
+    uint32_t idr = GPIOB->IDR;
+    for (uint8_t k = 0U; k < 5U; k++) {
+        uint8_t pressed = ((idr & btn_pin_mask[k]) == 0U) ? 1U : 0U;
+        uint8_t was     = (uint8_t)((btn_stable >> k) & 1U);
+        if (pressed != was) {
+            if (++btn_cnt[k] >= DEBOUNCE_MS) {
+                btn_cnt[k] = 0U;
+                if (pressed) {
+                    btn_stable |= (uint8_t)(1U << k);
+                    btn_id    = k;
+                    btn_ts_us = cand_ts[k] ? cand_ts[k] : TIM2->CNT;
+                    cand_ts[k] = 0U;
+                    btn_flag  = 1U;
+                } else {
+                    btn_stable &= (uint8_t)~(1U << k);
+                }
+            }
         } else {
-            deb_state = 0U;
-        }
-    } else if (deb_state == 2U) {               /* 20 ms release validation */
-        if ((GPIOB->IDR & BTN_ALL_MASK) == BTN_ALL_MASK) {
-            if (--deb_cnt == 0U) deb_state = 0U;
-        } else {
-            deb_cnt = DEBOUNCE_MS;
+            btn_cnt[k] = 0U;
         }
     }
     __DSB();
@@ -403,10 +409,10 @@ static void reset_to_idle(void) {
 
 static void fail_game(const char *msg) {
     set_u32(&led_timer, 0U); led_red();         /* Red LED stays ON until PB10 reset */
-    buzzer_play(TONE_ERR_HI, 140U);             /* Loud piercing alarm phase 0 */
+    buzzer_play(TONE_ERR_HI, 130U);
     lcd_row(0U, msg);
     lcd_pair(1U, "SCR:", score, "    HI:", hi_score);
-    set_u32(&st_timer, 140U);
+    set_u32(&st_timer, 130U);
     go_state(ST_GAME_OVER);
 }
 
@@ -430,12 +436,12 @@ int main(void) {
                 uint32_t seed = TIM2->CNT ^ (ms_tick << 7);
                 lfsr = seed ? seed : 0xA5C35A3CUL;
                 level = 1U; score = 0U; pat_len = 0U;
-                /* 1. Start signal: ALL LEDs ON + Start chime (total 1.0 s before pattern) */
+                /* 1. Start signal: ALL LEDs ON + Start chime (400 ms total) */
                 set_u32(&led_timer, 0U); led_all();
-                buzzer_play(TONE_C1, 120U);
+                buzzer_play(TONE_C1, 100U);
                 lcd_row(0U, "GAME START!");
                 lcd_pair(1U, "LVL:", level, "   SCR:", score);
-                set_u32(&st_timer, 150U);
+                set_u32(&st_timer, 120U);
                 go_state(ST_WAIT_RAND);
             }
             break;
@@ -443,13 +449,11 @@ int main(void) {
         case ST_WAIT_RAND:
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (sub_step == 0U && st_timer == 0U) {
-                buzzer_play(TONE_OK, 200U);
-                set_u32(&st_timer, 300U); sub_step = 1U;
+                buzzer_play(TONE_OK, 160U);
+                set_u32(&st_timer, 180U); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
                 led_off(); buzzer_stop();
-                lcd_row(0U, "GET READY...");
-                set_u32(&st_timer, 550U);       /* 150+300+550 = 1000 ms (1 s) */
-                sub_step = 2U;
+                set_u32(&st_timer, 100U); sub_step = 2U;
             } else if (sub_step == 2U && st_timer == 0U) {
                 (void)lfsr_next();
                 go_state(ST_GEN);
@@ -468,9 +472,9 @@ int main(void) {
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (sub_step == 0U) {
                 uint8_t c = pat_buf[play_i];
-                led_set(c); buzzer_play(c, 400U); set_u32(&st_timer, 400U); sub_step = 1U;
+                led_set(c); buzzer_play(c, 350U); set_u32(&st_timer, 350U); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
-                led_off(); buzzer_stop(); set_u32(&st_timer, 150U); sub_step = 2U;
+                led_off(); buzzer_stop(); set_u32(&st_timer, 120U); sub_step = 2U;
             } else if (sub_step == 2U && st_timer == 0U) {
                 if (++play_i < pat_len) { sub_step = 0U; break; }
                 in_i = 0U; __disable_irq(); btn_flag = 0U; __enable_irq();
@@ -485,24 +489,24 @@ int main(void) {
             if (pop_btn(&ev, &ts)) {
                 if (ev == BTN_START_ID) { reset_to_idle(); break; }
                 last_btn = ev; rt_us = (uint32_t)(ts - rt_start_us);
-                led_set(last_btn); set_u32(&led_timer, 100U); go_state(ST_CHECK);
+                led_set(last_btn); set_u32(&led_timer, 90U); go_state(ST_CHECK);
             }
             break;
 
         case ST_CHECK:
             if (last_btn != pat_buf[in_i]) { fail_game("WRONG! GAME OVER"); break; }
             if (++in_i < pat_len) {
-                buzzer_play(last_btn, 80U);
+                buzzer_play(last_btn, 70U);
                 lcd_progress(1U); set_u32(&in_timeout, TIMEOUT_MS);
                 rt_start_us = TIM2->CNT; go_state(ST_WAIT_IN);
             } else {
-                /* 3. Round complete: LED blink + Next Level jingle (total 1.0 s) */
+                /* 3. Round complete: LED blink + Next Level jingle (500 ms total) */
                 score = level; if (score > hi_score) hi_score = score;
                 set_u32(&led_timer, 0U); led_all();
-                buzzer_play(TONE_C1, 90U);
+                buzzer_play(TONE_C1, 70U);
                 lcd_row(0U, "NEXT LEVEL!");
                 lcd_pair(1U, "SCR:", score, "    HI:", hi_score);
-                set_u32(&st_timer, 110U); go_state(ST_LVL_UP);
+                set_u32(&st_timer, 85U); go_state(ST_LVL_UP);
             }
             break;
 
@@ -510,45 +514,40 @@ int main(void) {
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (st_timer != 0U) break;
             if (sub_step == 0U) {
-                led_off(); buzzer_play(TONE_C2, 90U); set_u32(&st_timer, 110U); sub_step = 1U;
+                led_off(); buzzer_play(TONE_C2, 70U); set_u32(&st_timer, 85U); sub_step = 1U;
             } else if (sub_step == 1U) {
-                led_all(); buzzer_play(TONE_OK, 90U); set_u32(&st_timer, 110U); sub_step = 2U;
+                led_all(); buzzer_play(TONE_OK, 70U); set_u32(&st_timer, 85U); sub_step = 2U;
             } else if (sub_step == 2U) {
-                led_off(); buzzer_play(TONE_HI, 170U); set_u32(&st_timer, 170U); sub_step = 3U;
-            } else if (sub_step == 3U) {
-                led_all(); set_u32(&st_timer, 100U); sub_step = 4U;
+                led_off(); buzzer_play(TONE_HI, 130U); set_u32(&st_timer, 140U); sub_step = 3U;
             } else {
                 led_off(); buzzer_stop();
                 if (++level > MAX_PAT) { level = 1U; pat_len = 0U; }
-                lcd_row(0U, "GET READY...");
-                lcd_pair(1U, "LVL:", level, "   SCR:", score);
                 go_state(ST_WAIT_RAND);
-                set_u32(&st_timer, 400U);       /* 600 ms LVL_UP + 400 ms = 1.0 s */
-                sub_step = 2U;
+                set_u32(&st_timer, 120U); sub_step = 2U;
             }
             break;
 
         case ST_GAME_OVER:
-            if (sub_step >= 1U && pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
+            if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (st_timer != 0U) break;
             /* 2 & 4. Piercing multi-pulse alarm while Red LED stays ON */
-            if (sub_step < 4U) {
+            if (sub_step < 3U) {
 #if BUZZER_PASSIVE
-                buzzer_play((sub_step & 1U) ? TONE_ERR_HI : TONE_ERR,
-                            (sub_step == 3U) ? 280U : 140U);
+                buzzer_play((sub_step & 1U) ? TONE_ERR : TONE_ERR_HI,
+                            (sub_step == 2U) ? 220U : 120U);
 #else
-                buzzer_play(0U, (sub_step == 3U) ? 280U : 150U);
+                buzzer_play(0U, (sub_step == 2U) ? 220U : 130U);
 #endif
-                set_u32(&st_timer, (sub_step == 3U) ? 280U : 140U);
+                set_u32(&st_timer, (sub_step == 2U) ? 220U : 120U);
                 sub_step++;
-            } else if (sub_step == 4U) {
+            } else if (sub_step == 3U) {
                 buzzer_stop();
-                set_u32(&st_timer, 1200U); sub_step = 5U;
+                set_u32(&st_timer, 1200U); sub_step = 4U;
             } else {
-                if (sub_step == 5U) {
-                    lcd_row(1U, "PB10:TRY AGAIN"); sub_step = 6U;
+                if (sub_step == 4U) {
+                    lcd_row(1U, "PB10:TRY AGAIN"); sub_step = 5U;
                 } else {
-                    lcd_pair(1U, "SCR:", score, "    HI:", hi_score); sub_step = 5U;
+                    lcd_pair(1U, "SCR:", score, "    HI:", hi_score); sub_step = 4U;
                 }
                 set_u32(&st_timer, 1200U);
             }
