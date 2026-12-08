@@ -395,9 +395,14 @@ static uint8_t pop_btn(uint8_t *id, uint32_t *ts) {
 }
 
 static uint32_t lfsr_next(void) {
-    uint32_t s = lfsr ? lfsr : 0xA5C35A3CUL;
-    for (uint8_t i = 0U; i < 2U; i++) s = (s >> 1) ^ ((s & 1U) ? LFSR_POLY : 0U);
-    return (lfsr = s);
+    /* 32-bit Xorshift + LFSR mix with live TIM2 jitter for strong randomness */
+    uint32_t x = lfsr ^ (TIM2->CNT * 0x9E3779B1UL);
+    if (x == 0U) x = 0xA5C35A3CUL;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    x = (x >> 1) ^ ((x & 1U) ? LFSR_POLY : 0U);
+    return (lfsr = x ? x : 0xA5C35A3CUL);
 }
 
 static void reset_to_idle(void) {
@@ -433,8 +438,8 @@ int main(void) {
                 put_u32(&row1[13], hi_score, 1U);
                 lcd_row(1U, row1);
             } else if (pop_btn(&ev, &ts) && ev == BTN_START_ID) {
-                uint32_t seed = TIM2->CNT ^ (ms_tick << 7);
-                lfsr = seed ? seed : 0xA5C35A3CUL;
+                lfsr ^= ts ^ (TIM2->CNT << 11) ^ (ms_tick * 0x45D9F3BUL);
+                for (uint8_t w = 0U; w < 4U; w++) (void)lfsr_next();
                 level = 1U; score = 0U; pat_len = 0U;
                 /* 1. Start signal: ALL LEDs ON + Start chime (400 ms total) */
                 set_u32(&led_timer, 0U); led_all();
@@ -460,21 +465,34 @@ int main(void) {
             }
             break;
 
-        case ST_GEN:
-            if (pat_len < MAX_PAT) pat_buf[pat_len++] = (uint8_t)(lfsr_next() & 3U);
+        case ST_GEN: {
+            /* Regenerate full pattern every level (start 3 colors @ L1, +1/level) */
+            uint16_t target_len = (uint16_t)level + 2U;
+            pat_len = (target_len > MAX_PAT) ? MAX_PAT : (uint8_t)target_len;
+            for (uint8_t i = 0U; i < pat_len; i++) {
+                uint8_t c = (uint8_t)((lfsr_next() >> 16) & 3U);
+                if (i >= 2U && c == pat_buf[i - 1U] && c == pat_buf[i - 2U]) {
+                    c = (uint8_t)((c + 1U + (uint8_t)(lfsr_next() & 1U)) & 3U);
+                }
+                pat_buf[i] = c;
+            }
             play_i = 0U;
             lcd_pair(0U, "LVL:", level, "   SCR:", score);
             lcd_row(1U, "WATCH PATTERN!");
             go_state(ST_SHOW);
             break;
+        }
 
         case ST_SHOW:
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (sub_step == 0U) {
                 uint8_t c = pat_buf[play_i];
-                led_set(c); buzzer_play(c, 350U); set_u32(&st_timer, 350U); sub_step = 1U;
+                uint16_t on_ms = (level <= 2U) ? 340U : (level <= 4U) ? 280U :
+                                 (level <= 6U) ? 230U : 190U;
+                led_set(c); buzzer_play(c, on_ms); set_u32(&st_timer, on_ms); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
-                led_off(); buzzer_stop(); set_u32(&st_timer, 120U); sub_step = 2U;
+                uint16_t off_ms = (level <= 2U) ? 110U : (level <= 4U) ? 95U : 75U;
+                led_off(); buzzer_stop(); set_u32(&st_timer, off_ms); sub_step = 2U;
             } else if (sub_step == 2U && st_timer == 0U) {
                 if (++play_i < pat_len) { sub_step = 0U; break; }
                 in_i = 0U; __disable_irq(); btn_flag = 0U; __enable_irq();
@@ -488,6 +506,7 @@ int main(void) {
             if (in_timeout == 0U) { fail_game("TIME OUT! FAIL!"); break; }
             if (pop_btn(&ev, &ts)) {
                 if (ev == BTN_START_ID) { reset_to_idle(); break; }
+                lfsr ^= ts;                     /* Mix human timing entropy into PRNG */
                 last_btn = ev; rt_us = (uint32_t)(ts - rt_start_us);
                 led_set(last_btn); set_u32(&led_timer, 90U); go_state(ST_CHECK);
             }
