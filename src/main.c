@@ -19,7 +19,7 @@
 #define BTN_ALL_MASK        0x0000F400UL /* PB10, PB12..PB15 */
 #define BTN_START_ID        4U
 #define MAX_PAT             32U
-#define DEBOUNCE_MS         20U
+#define DEBOUNCE_MS         10U
 #define TIMEOUT_MS          5000U
 #define LFSR_POLY           0x80200003UL
 
@@ -55,7 +55,7 @@ static volatile uint32_t ms_tick, st_timer, in_timeout, buz_timer, led_timer;
 static volatile uint32_t btn_cand_ts, btn_ts_us;
 static volatile uint8_t  deb_cnt, deb_state, btn_flag, btn_id;
 
-static uint8_t  lcd_addr = 0x4EU;       /* Auto-probed: 0x27 (0x4E) or 0x3F (0x7E) */
+static uint8_t  lcd_addr = 0x4EU, lcd_ok;/* Auto-probed: 0x27 (0x4E) or 0x3F (0x7E) */
 static uint32_t rt_start_us, rt_us, lfsr = 0xA5C35A3CUL;
 static State_t  state = ST_IDLE;
 static uint8_t  st_entry = 1U, sub_step, level = 1U, score, hi_score;
@@ -220,50 +220,54 @@ static uint8_t i2c1_probe(uint8_t addr8) {
     return (i2c1_write(0x08U) == 0U) ? 1U : 0U; /* Idle byte (BL=1, E=0) */
 }
 
-static void lcd_nib(uint8_t nib, uint8_t rs) {
+static uint8_t lcd_nib(uint8_t nib, uint8_t rs) {
     uint8_t v = (uint8_t)((nib & 0xF0U) | rs | 0x08U); /* P3 = BL */
-    (void)i2c1_write(v);
-    (void)i2c1_write((uint8_t)(v | 0x04U));     /* P2 = E HIGH */
-    delay_us(5U);
-    (void)i2c1_write(v);                        /* E LOW */
-    delay_us(80U);
+    if (i2c1_write(v)) return 1U;
+    if (i2c1_write((uint8_t)(v | 0x04U))) return 1U;     /* P2 = E HIGH */
+    delay_us(2U);
+    if (i2c1_write(v)) return 1U;                        /* E LOW */
+    delay_us(20U);
+    return 0U;
 }
 
-static void lcd_byte(uint8_t b, uint8_t rs) {
-    lcd_nib(b & 0xF0U, rs);
-    lcd_nib((uint8_t)(b << 4), rs);
+static uint8_t lcd_byte(uint8_t b, uint8_t rs) {
+    if (lcd_nib(b & 0xF0U, rs)) return 1U;
+    return lcd_nib((uint8_t)(b << 4), rs);
 }
 
 static void lcd_detect_addr(void) {
-    if (i2c1_probe(0x4EU)) { lcd_addr = 0x4EU; return; } /* 0x27 PCF8574T */
-    if (i2c1_probe(0x7EU)) { lcd_addr = 0x7EU; return; } /* 0x3F PCF8574AT */
+    if (i2c1_probe(0x4EU)) { lcd_addr = 0x4EU; lcd_ok = 1U; return; } /* 0x27 */
+    if (i2c1_probe(0x7EU)) { lcd_addr = 0x7EU; lcd_ok = 1U; return; } /* 0x3F */
     for (uint8_t a = 0x20U; a <= 0x27U; a++) {
-        if (i2c1_probe((uint8_t)(a << 1))) { lcd_addr = (uint8_t)(a << 1); return; }
+        if (i2c1_probe((uint8_t)(a << 1))) { lcd_addr = (uint8_t)(a << 1); lcd_ok = 1U; return; }
     }
     for (uint8_t a = 0x38U; a <= 0x3FU; a++) {
-        if (i2c1_probe((uint8_t)(a << 1))) { lcd_addr = (uint8_t)(a << 1); return; }
+        if (i2c1_probe((uint8_t)(a << 1))) { lcd_addr = (uint8_t)(a << 1); lcd_ok = 1U; return; }
     }
+    lcd_ok = 0U;
 }
 
 static void lcd_init(void) {
     delay_us(100000U);                          /* 100 ms LCD 5V power settle */
     lcd_detect_addr();
+    if (!lcd_ok) return;
     (void)i2c1_write(0x08U); delay_us(20000U);  /* Backlight ON, E=0 */
-    lcd_nib(0x30U, 0U); delay_us(5000U);
-    lcd_nib(0x30U, 0U); delay_us(200U);
-    lcd_nib(0x30U, 0U); delay_us(200U);
-    lcd_nib(0x20U, 0U);                         /* Switch to 4-bit mode */
-    lcd_byte(0x28U, 0U);                        /* 4-bit, 2-line, 5x8 */
-    lcd_byte(0x08U, 0U);                        /* Display OFF */
-    lcd_byte(0x01U, 0U); delay_us(4000U);       /* Clear (clone-safe 4 ms) */
-    lcd_byte(0x06U, 0U);                        /* Entry mode increment */
-    lcd_byte(0x0CU, 0U);                        /* Display ON, cursor OFF */
+    (void)lcd_nib(0x30U, 0U); delay_us(5000U);
+    (void)lcd_nib(0x30U, 0U); delay_us(200U);
+    (void)lcd_nib(0x30U, 0U); delay_us(200U);
+    (void)lcd_nib(0x20U, 0U);                   /* Switch to 4-bit mode */
+    (void)lcd_byte(0x28U, 0U);                  /* 4-bit, 2-line, 5x8 */
+    (void)lcd_byte(0x08U, 0U);                  /* Display OFF */
+    (void)lcd_byte(0x01U, 0U); delay_us(4000U); /* Clear (clone-safe 4 ms) */
+    (void)lcd_byte(0x06U, 0U);                  /* Entry mode increment */
+    (void)lcd_byte(0x0CU, 0U);                  /* Display ON, cursor OFF */
 }
 
 static void lcd_row(uint8_t r, const char *s) {
-    lcd_byte((uint8_t)(0x80U | (r ? 0x40U : 0x00U)), 0U);
+    if (!lcd_ok) return;
+    if (lcd_byte((uint8_t)(0x80U | (r ? 0x40U : 0x00U)), 0U)) return;
     for (uint8_t i = 0U; i < 16U; i++) {
-        lcd_byte((uint8_t)(*s ? *s++ : ' '), 1U);
+        if (lcd_byte((uint8_t)(*s ? *s++ : ' '), 1U)) return;
     }
 }
 
