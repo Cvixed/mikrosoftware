@@ -414,10 +414,10 @@ static void reset_to_idle(void) {
 
 static void fail_game(const char *msg) {
     set_u32(&led_timer, 0U); led_red();         /* Red LED stays ON until PB10 reset */
-    buzzer_play(TONE_ERR_HI, 130U);
+    buzzer_play(TONE_ERR_HI, 160U);
     lcd_row(0U, msg);
     lcd_pair(1U, "SCR:", score, "    HI:", hi_score);
-    set_u32(&st_timer, 130U);
+    set_u32(&st_timer, 160U);
     go_state(ST_GAME_OVER);
 }
 
@@ -441,12 +441,12 @@ int main(void) {
                 lfsr ^= ts ^ (TIM2->CNT << 11) ^ (ms_tick * 0x45D9F3BUL);
                 for (uint8_t w = 0U; w < 4U; w++) (void)lfsr_next();
                 level = 1U; score = 0U; pat_len = 0U;
-                /* 1. Start signal: ALL LEDs ON + Start chime (400 ms total) */
+                /* 1. Start winding: ALL LEDs ON + Start chime (~900 ms total) */
                 set_u32(&led_timer, 0U); led_all();
-                buzzer_play(TONE_C1, 100U);
+                buzzer_play(TONE_C1, 160U);
                 lcd_row(0U, "GAME START!");
                 lcd_pair(1U, "LVL:", level, "   SCR:", score);
-                set_u32(&st_timer, 120U);
+                set_u32(&st_timer, 200U);
                 go_state(ST_WAIT_RAND);
             }
             break;
@@ -454,11 +454,12 @@ int main(void) {
         case ST_WAIT_RAND:
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (sub_step == 0U && st_timer == 0U) {
-                buzzer_play(TONE_OK, 160U);
-                set_u32(&st_timer, 180U); sub_step = 1U;
+                buzzer_play(TONE_OK, 280U);
+                set_u32(&st_timer, 350U); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
                 led_off(); buzzer_stop();
-                set_u32(&st_timer, 100U); sub_step = 2U;
+                lcd_row(0U, "GET READY...");
+                set_u32(&st_timer, 350U); sub_step = 2U;
             } else if (sub_step == 2U && st_timer == 0U) {
                 (void)lfsr_next();
                 go_state(ST_GEN);
@@ -487,11 +488,14 @@ int main(void) {
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (sub_step == 0U) {
                 uint8_t c = pat_buf[play_i];
-                uint16_t on_ms = (level <= 2U) ? 340U : (level <= 4U) ? 280U :
-                                 (level <= 6U) ? 230U : 190U;
+                /* Linear speed ramp: L1=500ms (-30ms/level), floor 170ms at L12+ */
+                uint16_t dec_on = (uint16_t)(level - 1U) * 30U;
+                uint16_t on_ms  = (dec_on < 330U) ? (uint16_t)(500U - dec_on) : 170U;
                 led_set(c); buzzer_play(c, on_ms); set_u32(&st_timer, on_ms); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
-                uint16_t off_ms = (level <= 2U) ? 110U : (level <= 4U) ? 95U : 75U;
+                /* Linear gap ramp: L1=180ms (-10ms/level), floor 70ms at L12+ */
+                uint16_t dec_off = (uint16_t)(level - 1U) * 10U;
+                uint16_t off_ms  = (dec_off < 110U) ? (uint16_t)(180U - dec_off) : 70U;
                 led_off(); buzzer_stop(); set_u32(&st_timer, off_ms); sub_step = 2U;
             } else if (sub_step == 2U && st_timer == 0U) {
                 if (++play_i < pat_len) { sub_step = 0U; break; }
@@ -519,13 +523,13 @@ int main(void) {
                 lcd_progress(1U); set_u32(&in_timeout, TIMEOUT_MS);
                 rt_start_us = TIM2->CNT; go_state(ST_WAIT_IN);
             } else {
-                /* 3. Round complete: LED blink + Next Level jingle (500 ms total) */
+                /* 3. Round complete winding: LED blink + Next Level jingle (~1.0 s) */
                 score = level; if (score > hi_score) hi_score = score;
                 set_u32(&led_timer, 0U); led_all();
-                buzzer_play(TONE_C1, 70U);
+                buzzer_play(TONE_C1, 120U);
                 lcd_row(0U, "NEXT LEVEL!");
                 lcd_pair(1U, "SCR:", score, "    HI:", hi_score);
-                set_u32(&st_timer, 85U); go_state(ST_LVL_UP);
+                set_u32(&st_timer, 160U); go_state(ST_LVL_UP);
             }
             break;
 
@@ -533,31 +537,33 @@ int main(void) {
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (st_timer != 0U) break;
             if (sub_step == 0U) {
-                led_off(); buzzer_play(TONE_C2, 70U); set_u32(&st_timer, 85U); sub_step = 1U;
+                led_off(); buzzer_play(TONE_C2, 120U); set_u32(&st_timer, 160U); sub_step = 1U;
             } else if (sub_step == 1U) {
-                led_all(); buzzer_play(TONE_OK, 70U); set_u32(&st_timer, 85U); sub_step = 2U;
+                led_all(); buzzer_play(TONE_OK, 120U); set_u32(&st_timer, 160U); sub_step = 2U;
             } else if (sub_step == 2U) {
-                led_off(); buzzer_play(TONE_HI, 130U); set_u32(&st_timer, 140U); sub_step = 3U;
+                led_off(); buzzer_play(TONE_HI, 200U); set_u32(&st_timer, 220U); sub_step = 3U;
+            } else if (sub_step == 3U) {
+                led_all(); set_u32(&st_timer, 140U); sub_step = 4U;
             } else {
                 led_off(); buzzer_stop();
                 if (++level > MAX_PAT) { level = 1U; pat_len = 0U; }
                 go_state(ST_WAIT_RAND);
-                set_u32(&st_timer, 120U); sub_step = 2U;
+                set_u32(&st_timer, 160U); sub_step = 2U;
             }
             break;
 
         case ST_GAME_OVER:
-            if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
+            if (sub_step >= 1U && pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (st_timer != 0U) break;
             /* 2 & 4. Piercing multi-pulse alarm while Red LED stays ON */
             if (sub_step < 3U) {
 #if BUZZER_PASSIVE
                 buzzer_play((sub_step & 1U) ? TONE_ERR : TONE_ERR_HI,
-                            (sub_step == 2U) ? 220U : 120U);
+                            (sub_step == 2U) ? 320U : 160U);
 #else
-                buzzer_play(0U, (sub_step == 2U) ? 220U : 130U);
+                buzzer_play(0U, (sub_step == 2U) ? 320U : 160U);
 #endif
-                set_u32(&st_timer, (sub_step == 2U) ? 220U : 120U);
+                set_u32(&st_timer, (sub_step == 2U) ? 320U : 160U);
                 sub_step++;
             } else if (sub_step == 3U) {
                 buzzer_stop();
