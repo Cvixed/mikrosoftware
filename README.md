@@ -12,7 +12,7 @@ Proyek Tugas Besar Mikroprosesor dan Antarmuka — Program Studi Teknik Komputer
   - `TIM2` (32-bit, 1 MHz / 1 µs *free-running*): Pengukuran *reaction time* ($\Delta t = t_{\text{end}} - t_{\text{start}}$) & *seed* PRNG *32-bit Galois LFSR*.
   - `TIM3` (16-bit, 1 ms *periodic IRQ*): Penjadwalan non-blocking, *software debounce* `20 ms`, jeda pola, dan *timeout* 5 s.
   - `TIM4` (16-bit *IRQ*): Pembangkit nada buzzer pasif pada `PA5` (`523 / 659 / 784 / 988 / 1047 / 220 Hz`), atau mode buzzer aktif DC melalui flag `BUZZER_PASSIVE=0`.
-- **I2C1 Standard Mode 100 kHz**: Mengendalikan LCD 16x2 (`PCF8574AP`, alamat `0x3F` / 8-bit `0x7E`, opsi non-A `0x4E`) dengan *bounded timeout guard* & pemulihan `SWRST` agar anti-*hang*.
+- **I2C1 Standard Mode 100 kHz**: Mengendalikan LCD 16x2 (`PCF8574T`/`PCF8574AP`) dengan **auto-deteksi alamat I2C** (`0x27` / `0x3F` otomatis saat boot), pemulihan bus (`16-clock SCL recovery`), dan *bounded timeout guard* + `SWRST` agar anti-*hang*.
 
 ---
 
@@ -22,10 +22,10 @@ Proyek Tugas Besar Mikroprosesor dan Antarmuka — Program Studi Teknik Komputer
 |---|---|---|---|
 | `PB6` | LCD `SCL` | I2C1 Clock | `AF4`, Open-Drain, Ext Pull-Up 4.7kΩ ke `+5V` |
 | `PB7` | LCD `SDA` | I2C1 Data | `AF4`, Open-Drain, Ext Pull-Up 4.7kΩ ke `+5V` |
-| `PA1` | LED Biru (`D1`) | Indikator Warna 0 | GPIO Push-Pull, Active-High (220Ω ke `GND`) |
-| `PA2` | LED Hijau (`D2`) | Indikator Warna 1 | GPIO Push-Pull, Active-High (220Ω ke `GND`) |
-| `PA3` | LED Kuning (`D3`) | Indikator Warna 2 | GPIO Push-Pull, Active-High (220Ω ke `GND`) |
-| `PA4` | LED Merah (`D4`) | Indikator Warna 3 | GPIO Push-Pull, Active-High (220Ω ke `GND`) |
+| `PA1` | LED Biru (`D1`) | Indikator Warna 0 (`c=0`) | GPIO Push-Pull, Active-High (220Ω ke `GND`) |
+| `PA2` | LED Kuning (`D2`) | Indikator Warna 2 (`c=2`) | GPIO Push-Pull, Active-High (`LED_SWAP_PA2_PA3=1`) |
+| `PA3` | LED Hijau (`D3`) | Indikator Warna 1 (`c=1`) | GPIO Push-Pull, Active-High (`LED_SWAP_PA2_PA3=1`) |
+| `PA4` | LED Merah (`D4`) | Indikator Warna 3 (`c=3`) | GPIO Push-Pull, Active-High (220Ω ke `GND`) |
 | `PA5` | Buzzer (`BZ1`) | Audio Feedback | GPIO Push-Pull (`TIM4` toggle / DC) |
 | `PB10` | Tombol Start/Reset | Mulai & Reset Game | Input Pull-Up, Falling-Edge `EXTI10` (ke `GND`) |
 | `PB12` | Tombol Biru (`SW1`) | Input Warna 0 | Input Pull-Up, Falling-Edge `EXTI12` (ke `GND`) |
@@ -50,7 +50,7 @@ Proyek Tugas Besar Mikroprosesor dan Antarmuka — Program Studi Teknik Komputer
    pio run -t upload
    ```
 
-> **Catatan LCD:** Jika modul I2C LCD memakai IC `PCF8574T` (non-A, alamat 7-bit `0x27`), ubah `#define LCD_I2C_ADDR 0x7EU` pada `src/main.c` menjadi `0x4EU`.
+> **Catatan Hardware:** Alamat I2C LCD (`0x27` / `0x3F`) terdeteksi otomatis saat power-on. Jika rangkaian fisikmu memakai pasangan `PA2=Hijau, PA3=Kuning` dengan tombol `PB13=Hijau, PB14=Kuning`, ubah `#define LED_SWAP_PA2_PA3 1U` pada `src/main.c` menjadi `0U`.
 
 ---
 
