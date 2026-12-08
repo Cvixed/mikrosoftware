@@ -1,0 +1,80 @@
+@startuml
+title Diagram Sequence UML - Input Tombol, Debounce 20 ms, & Umpan Balik FSM
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 11
+skinparam sequenceArrowThickness 1.3
+skinparam SequenceMessageAlign center
+
+skinparam participant {
+  BackgroundColor #F8FAFC
+  BorderColor #1B365D
+  FontColor #0F2942
+  FontStyle bold
+}
+skinparam database {
+  BackgroundColor #FFFBEB
+  BorderColor #B45309
+  FontColor #92400E
+  FontStyle bold
+}
+
+actor "Pemain\n(SW1..SW4)" as Player
+participant "EXTI15_10 ISR\n(IRQ #40, Prio 2)" as EXTI
+participant "TIM3 ISR\n(IRQ #29, Prio 1)" as TIM3
+database "Shared SRAM\n(.bss Volatile)" as SRAM
+participant "Main FSM\n(src/main.s)" as FSM
+participant "GPIOA & TIM2\n(LED + PWM)" as IO
+participant "I2C1 & LCD 16x2\n(PCF8574AP 0x7E)" as LCD
+
+== 1. Penekanan Tombol & Debounce Non-Blocking (20 ms) ==
+
+Player -> EXTI : Falling edge PB12..PB15 (Active-Low)
+activate EXTI
+EXTI -> EXTI : W1C EXTI_PR[15:12]
+EXTI -> SRAM : debounce_timer = 20\ndebounce_state = 1
+EXTI --> Player : DSB -> BX lr (< 1 us)
+deactivate EXTI
+
+loop 20x Tick @ 1.000 ms (t_stable = 20 ms)
+  TIM3 -> TIM3 : Clear TIM3_SR.UIF = 0
+  TIM3 -> SRAM : ms_tick++, debounce_timer--
+end
+
+TIM3 -> TIM3 : Sample ~GPIOB_IDR[15:12]\nDecode via RBIT + CLZ (0..3)
+activate TIM3
+TIM3 -> SRAM : btn_event_code = 0..3\nbtn_event_valid = 1\ndebounce_state = 2 (Wait Release)
+deactivate TIM3
+
+== 2. Konsumsi Event & Verifikasi Pola (WAIT_INPUT -> CHECK_INPUT) ==
+
+FSM -> SRAM : btn_consume_event() [CPSID i / CPSIE i]
+SRAM --> FSM : btn_code (0..3), clear btn_event_valid
+FSM -> FSM : last_rt_us = TIM5->CNT - rt_start_us\nCompare btn_code == pattern_buf[seq_idx]
+
+alt Jawaban Benar (Match)
+  FSM -> IO : led_set_color(btn_code) via GPIOA_BSRR
+  FSM -> IO : buzzer_play_tone(btn_code, 180 ms) [TIM2_CH1]
+  FSM -> SRAM : tone_timer_ms = 180\nstate_deadline = ms_tick + 200
+  ... 180 ms kemudian (oleh TIM3 ISR) ...
+  TIM3 -> IO : tone_timer_ms == 0 -> TIM2_CCR1 = 0 (Auto-Mute)
+  ... 200 ms kemudian (oleh Main FSM) ...
+  FSM -> IO : led_all_off()
+
+  opt seq_idx == game_level (STATE_LEVEL_UP)
+    FSM -> LCD : i2c1_write_byte() -> "LEVEL UP!" / "SCR:XX HI:YY"
+    FSM -> IO : 3-note chime (659 / 784 / 1047 Hz)
+  end
+else Salah Warna atau Timeout 5000 ms (STATE_GAME_OVER)
+  FSM -> IO : led_set_mask(0x0F) [All 4 LEDs ON]
+  FSM -> IO : buzzer_play_tone(4, 600 ms) [Error 220 Hz, ARR=4544]
+  FSM -> LCD : i2c1_write_byte() -> "GAME OVER!" / "SCR:XX HI:YY"
+  note right of LCD
+    Timeout guard 50k loop
+    mencegah hang jika LCD terlepas
+  end note
+end
+@enduml

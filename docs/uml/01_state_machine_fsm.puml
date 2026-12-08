@@ -1,0 +1,84 @@
+@startuml
+title Diagram State Machine UML - Color Memory Pattern (STM32F411CEUx)
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam linetype ortho
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 11
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 1.3
+
+skinparam state {
+  BackgroundColor #F8FAFC
+  BorderColor #1B365D
+  BorderThickness 1.4
+  FontColor #0F2942
+  FontStyle bold
+  AttributeFontName Monospaced
+  AttributeFontSize 10
+  AttributeFontColor #334155
+}
+
+[*] --> STATE_IDLE : Reset_Handler (0x08000004)\nInit RCC, GPIO, TIM2/3/5, I2C1, LCD, EXTI/NVIC
+
+state "S0: STATE_IDLE" as STATE_IDLE {
+  STATE_IDLE : entry / LCD "COLOR MEMORY" + HI
+  STATE_IDLE : entry / led_all_off(), buzzer_stop()
+  STATE_IDLE : do / Non-blocking 350 ms LED chase
+  STATE_IDLE : exit / lfsr_seed_from_tim5(TIM5->CNT), level=1
+}
+
+state "S1: STATE_GEN_PATTERN" as STATE_GEN_PATTERN #EFF6FF {
+  STATE_GEN_PATTERN : entry / color = lfsr_next_color() [0x80200003]
+  STATE_GEN_PATTERN : entry / pattern_buf[level - 1] = color
+  STATE_GEN_PATTERN : entry / LCD "WATCH PATTERN" / "LVL:XX     HI:YY"
+  STATE_GEN_PATTERN : entry / seq_idx = 0, deadline = ms_tick + 400
+}
+
+state "S2: STATE_SHOW_PATTERN" as STATE_SHOW_PATTERN #EFF6FF {
+  STATE_SHOW_PATTERN : do / sub 0: tunggu pre-pause 400 ms
+  STATE_SHOW_PATTERN : do / sub 1: LED ON + TIM2 PWM (T_ON=450..200 ms)
+  STATE_SHOW_PATTERN : do / sub 2: LED OFF + gap 150 ms, seq_idx++
+  STATE_SHOW_PATTERN : exit / btn_flush_events(), seq_idx = 0
+}
+
+state "S3: STATE_WAIT_INPUT" as STATE_WAIT_INPUT #FFFBEB {
+  STATE_WAIT_INPUT : entry / LCD "YOUR TURN!" / "STEP:XX / YY"
+  STATE_WAIT_INPUT : entry / rt_start_us = TIM5->CNT
+  STATE_WAIT_INPUT : entry / deadline = ms_tick + 5000
+  STATE_WAIT_INPUT : do / Poll btn_event_valid & wrap-safe timeout
+}
+
+state "S4: STATE_CHECK_INPUT" as STATE_CHECK_INPUT {
+  STATE_CHECK_INPUT : entry / Compare last_btn_code == pattern_buf[seq_idx]
+  STATE_CHECK_INPUT : do / Match: LED ON + PWM (180 ms), tunggu 200 ms
+  STATE_CHECK_INPUT : exit / led_all_off(), seq_idx++
+}
+
+state "S5: STATE_LEVEL_UP" as STATE_LEVEL_UP #F0FDF4 {
+  STATE_LEVEL_UP : entry / high_score = max(high_score, game_level)
+  STATE_LEVEL_UP : entry / LCD "LEVEL UP!" / "SCR:XX     HI:YY"
+  STATE_LEVEL_UP : do / 3-note chime (659 -> 784 -> 1047 Hz)
+  STATE_LEVEL_UP : exit / game_level++ (wrap aman di 32)
+}
+
+state "S6: STATE_GAME_OVER" as STATE_GAME_OVER #FEF2F2 {
+  STATE_GAME_OVER : entry / All 4 LEDs ON + 220 Hz Error (ARR=4544, 600 ms)
+  STATE_GAME_OVER : entry / LCD "GAME OVER!" / "SCR:XX     HI:YY"
+  STATE_GAME_OVER : do / sub 0: lockout 800 ms -> "GAME OVER-RETRY?"
+  STATE_GAME_OVER : do / sub 1: tunggu tombol restart (debounced)
+}
+
+STATE_IDLE -right-> STATE_GEN_PATTERN : Any debounced button\n[btn_event_valid == 1]
+STATE_GEN_PATTERN -right-> STATE_SHOW_PATTERN : Immediate\n[400 ms pre-pause]
+STATE_SHOW_PATTERN -down-> STATE_WAIT_INPUT : [seq_idx == game_level]
+STATE_WAIT_INPUT -down-> STATE_CHECK_INPUT : Debounced button\n[save last_rt_us]
+STATE_WAIT_INPUT -left[#B91C1C]-> STATE_GAME_OVER : 5000 ms Timeout\n[(ms_tick - deadline) >= 0]
+STATE_CHECK_INPUT -up[#15803D]-> STATE_WAIT_INPUT : Match\n[seq_idx < game_level]
+STATE_CHECK_INPUT -left[#15803D]-> STATE_LEVEL_UP : Match\n[seq_idx == game_level]
+STATE_CHECK_INPUT -left[#B91C1C]-> STATE_GAME_OVER : Mismatch\n[btn != pattern_buf[seq_idx]]
+STATE_LEVEL_UP -up[#15803D]-> STATE_GEN_PATTERN : Chime selesai\n[sub_phase == 3]
+STATE_GAME_OVER -up-> STATE_IDLE : Lockout > 800 ms\n& Any debounced button
+@enduml

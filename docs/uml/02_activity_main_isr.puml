@@ -1,0 +1,106 @@
+@startuml
+title Diagram Aktivitas UML - Alur Main Loop & Dual-ISR Non-Blocking (STM32F411CEUx)
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 11
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 1.2
+
+skinparam activity {
+  BackgroundColor #F8FAFC
+  BorderColor #1B365D
+  BorderThickness 1.3
+  FontColor #0F2942
+  DiamondBackgroundColor #FFFBEB
+  DiamondBorderColor #B45309
+}
+skinparam swimlane {
+  BorderColor #94A3B8
+  TitleBackgroundColor #0F2942
+  TitleFontColor #FFFFFF
+  TitleFontStyle bold
+}
+
+|Foreground: Reset & main.s|
+start
+:Reset_Handler (0x08000004)
+CPSID i | Copy .data | Zero .bss | DSB/ISB;
+:rcc_gpio_init()
+HSI 16 MHz, PA1-5, PB6-7 AF4 OD, PB12-15 PU;
+:timers_init()
+TIM5 1us | TIM2 1MHz PWM | TIM3 1ms IRQ;
+:i2c1_init() & lcd_init()
+100 kHz (CCR=0x50, TRISE=0x11) | HD44780 4-bit;
+:exti_nvic_init()
+EXTICR4=0x1111, FTSR, NVIC Prio 1/2, CPSIE i;
+:fsm_transition(STATE_IDLE);
+
+repeat
+  :Baca fsm_state (0..6)
+  Dispatch non-blocking handler;
+  if (fsm_entry_flag == 1?) then (Ya)
+    :Update LCD 16x2 via I2C1 (1x/transisi)
+    Set state_deadline = ms_tick + delta;
+  else (Tidak)
+    :Evaluasi btn_consume_event()
+    & is_deadline_expired() tanpa blocking;
+  endif
+repeat while (Super-Loop Aktif) is (Ya)
+detach
+
+|ISR Prio 2: EXTI15_10 (0xE0)|
+start
+:Falling Edge SW1..SW4 (PB12..PB15);
+if (EXTI_PR & 0xF000 != 0?) then (Ya)
+  :Write-1-to-Clear EXTI_PR;
+  if (debounce_state == 0?) then (Ya)
+    :debounce_timer = 20 (FIRST)
+    debounce_state = 1 (Race-Safe);
+  endif
+endif
+:DSB -> BX lr (< 1 us);
+stop
+
+|ISR Prio 1: TIM3 1ms (0xB4)|
+start
+if (TIM3_SR.UIF == 1?) then (Ya)
+  :TIM3_SR = 0 (Clear UIF)
+  ms_tick++;
+  if (tone_timer_ms > 0?) then (Ya)
+    :tone_timer_ms--;
+    if (tone_timer_ms == 0?) then (Ya)
+      :Mute PA5 inline
+      (TIM2_CCR1 = 0 + EGR = UG);
+    endif
+  endif
+  if (debounce_state == 1?) then (PRESS_WAIT)
+    :debounce_timer--;
+    if (debounce_timer == 0?) then (Ya)
+      :Sample ~GPIOB_IDR[15:12];
+      if (Mask != 0?) then (Valid)
+        :RBIT + CLZ -> btn_event_code (0..3)
+        btn_event_valid = 1
+        debounce_state = 2, timer = 20;
+      else (Glitch)
+        :debounce_state = 0 (IDLE);
+      endif
+    endif
+  elseif (debounce_state == 2?) then (RELEASE_WAIT)
+    if ((GPIOB_IDR & 0xF000) == 0xF000?) then (Released)
+      :debounce_timer--;
+      if (debounce_timer == 0?) then (Ya)
+        :debounce_state = 0 (IDLE);
+      endif
+    else (Masih Ditekan)
+      :debounce_timer = 20;
+    endif
+  else (0: IDLE)
+    :Fast Exit;
+  endif
+endif
+:DSB -> BX lr (~2 us);
+stop
+@enduml

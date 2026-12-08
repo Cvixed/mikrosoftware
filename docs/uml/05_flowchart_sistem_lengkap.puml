@@ -1,0 +1,106 @@
+@startuml
+title Flowchart Sistem Keseluruhan - Color Memory Pattern (STM32F411CEUx)
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 11
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 1.3
+
+skinparam activity {
+  BackgroundColor #F8FAFC
+  BorderColor #1B365D
+  BorderThickness 1.35
+  FontColor #0F2942
+  DiamondBackgroundColor #FFFBEB
+  DiamondBorderColor #B45309
+}
+
+start
+:Reset_Handler (0x08000004)
+Copy .data (Flash->SRAM) & Zero .bss;
+
+:Inisialisasi Hardware Bare-Metal
+1. RCC & GPIO (HSI 16 MHz, PA1-5, PB6-7 AF4 OD, PB12-15 PU)
+2. TIM5 (1 us), TIM2 (1 MHz PWM), TIM3 (1 ms IRQ)
+3. I2C1 (100 kHz, 0x7E) & LCD 16x2 4-bit
+4. SYSCFG, EXTI12..15 Falling Edge, NVIC (Prio 1 & 2);
+
+repeat
+  :[S0: STATE_IDLE]
+  LCD: "COLOR MEMORY" / "PRESS ANY HI:XX"
+  LED chase non-blocking setiap 350 ms;
+
+  repeat
+    :Cek tombol debounced (btn_event_valid)
+    dari ISR EXTI15_10 + TIM3 (t_stable = 20 ms);
+  repeat while (Ada tombol ditekan?) is (Tidak)
+  ->Ya;
+
+  :Seed PRNG Galois LFSR dari TIM5->CNT
+  game_level = 1;
+
+  repeat
+    :[S1: STATE_GEN_PATTERN]
+    Bangkitkan warna acak (0..3) -> pattern_buf[level-1]
+    LCD: "WATCH PATTERN" / "LVL:XX HI:YY";
+
+    :[S2: STATE_SHOW_PATTERN]
+    Tampilkan urutan pattern_buf[0..level-1]
+    LED + Nada PWM TIM2 (450..200 ms) & jeda 150 ms
+    Flush btn_event_valid, seq_idx = 0;
+
+    repeat
+      :[S3: STATE_WAIT_INPUT]
+      LCD: "YOUR TURN!" / "STEP:XX / YY"
+      Mulai timer timeout 5000 ms & catat TIM5->CNT;
+
+      repeat
+        :Polling btn_event_valid & ms_tick (non-blocking);
+      repeat while (Tombol ditekan ATAU Timeout 5000 ms?) is (Belum)
+
+      if (Timeout 5000 ms tercapai?) then (Ya)
+        :Status = GAGAL (Timeout); <<#FEF2F2>>
+        break
+      else (Tidak / Tombol Ditekan)
+        :[S4: STATE_CHECK_INPUT]
+        Hitung reaction time (us)
+        Bandingkan tombol == pattern_buf[seq_idx];
+
+        if (Warna Cocok?) then (Ya)
+          :Nyalakan LED + Nada PWM (200 ms)
+          seq_idx++; <<#F0FDF4>>
+        else (Tidak)
+          :Status = GAGAL (Salah Warna); <<#FEF2F2>>
+          break
+        endif
+      endif
+    repeat while (seq_idx < game_level?) is (Ya)
+    ->Selesai Ronde;
+
+    if (Status == GAGAL?) then (Ya)
+      break
+    else (Tidak / Semua Benar)
+      :[S5: STATE_LEVEL_UP]
+      Update high_score = max(high_score, game_level)
+      LCD: "LEVEL UP!" / "SCR:XX HI:YY"
+      Putar 3 nada naik (659 -> 784 -> 1047 Hz)
+      game_level++ (maks 32); <<#F0FDF4>>
+    endif
+  repeat while (Lanjut Level Berikutnya) is (Ya)
+
+  :[S6: STATE_GAME_OVER]
+  Semua LED ON + Nada Error 220 Hz (600 ms)
+  LCD: "GAME OVER!" / "SCR:XX HI:YY"
+  Tunggu lockout 800 ms -> LCD "GAME OVER-RETRY?"; <<#FEF2F2>>
+
+  repeat
+    :Tunggu tombol restart (debounced 20 ms);
+  repeat while (Ada tombol ditekan?) is (Tidak)
+  ->Ya;
+
+repeat while (Kembali ke STATE_IDLE) is (Ya)
+detach
+@enduml

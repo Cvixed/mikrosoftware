@@ -1,0 +1,80 @@
+@startuml
+title Diagram Komponen UML - Arsitektur Firmware Bare-Metal & Pemetaan Hardware
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam linetype ortho
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 11
+skinparam ArrowColor #1E293B
+skinparam ArrowThickness 1.25
+
+skinparam package {
+  BackgroundColor #F8FAFC
+  BorderColor #94A3B8
+  FontColor #0F2942
+  FontStyle bold
+}
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #1B365D
+  FontColor #0F2942
+}
+skinparam node {
+  BackgroundColor #FFFBEB
+  BorderColor #B45309
+  FontColor #78350F
+}
+
+package "Firmware Layer (100% Bare-Metal GNU ARM Thumb-2 Assembly)" {
+  [startup_stm32f411.s\n102-word Vector Table\n.data / .bss Init] as STARTUP
+  [main.s\n7-State FSM, 32B pattern_buf\nGalois LFSR, Shared .bss] as MAIN
+  [stm32f411_regs.inc\nVerified RM0383 .equ] as REGS
+
+  package "Bare-Metal Peripheral Drivers" {
+    [rcc_gpio.s\nHSI 16 MHz, GPIOA/B\nAtomic BSRR LEDs] as DRV_GPIO
+    [timers_pwm.s\nTIM5 1us, TIM3 1ms\nTIM2_CH1 PWM Tones] as DRV_TIM
+    [i2c1_lcd.s\nTimeout-Guarded I2C1\nHD44780 4-bit API] as DRV_I2C
+    [exti_nvic.s\nSYSCFG, EXTI12..15\nTIM3 & EXTI15_10 ISRs] as DRV_EXTI
+  }
+}
+
+package "STM32F411CEUx On-Chip Peripherals (16 MHz HSI)" {
+  [RCC\n0x40023800] as HW_RCC
+  [GPIOA & GPIOB\n0x40020000 / 0400] as HW_GPIO
+  [TIM2 / TIM3 / TIM5\n0x40000000/400/C00] as HW_TIM
+  [I2C1 (100 kHz)\n0x40005400] as HW_I2C
+  [SYSCFG / EXTI / NVIC\n0x40013800/3C00/E000E100] as HW_EXTI
+}
+
+node "External Hardware (KiCad Board + 2 Errata Fixes)" {
+  [LED D1..D4 (220 Ohm)\nPA1=Biru, PA2=Hijau\nPA3=Kuning, PA4=Merah\nActive-High Errata #2] as EXT_LED
+  [Buzzer BZ1\nPA5 (TIM2_CH1 AF1)\n523/659/784/1047/220 Hz] as EXT_BUZ
+  [LCD 16x2 + PCF8574AP\nPB6=SCL, PB7=SDA (AF4 OD)\nAddr 0x7E (0x4E fallback)\nPB3->PB7 Errata #1] as EXT_LCD
+  [Push Buttons SW1..SW4\nPB12..PB15 (Pull-Up)\nActive-Low Falling Edge] as EXT_BTN
+}
+
+STARTUP --> MAIN : BL main
+MAIN --> DRV_GPIO
+MAIN --> DRV_TIM
+MAIN --> DRV_I2C
+MAIN --> DRV_EXTI
+DRV_EXTI .up.> MAIN : Volatile SRAM Flags\n(ms_tick, btn_event)
+
+DRV_GPIO ..> REGS
+DRV_TIM ..> REGS
+DRV_I2C ..> REGS
+DRV_EXTI ..> REGS
+
+DRV_GPIO --> HW_RCC
+DRV_GPIO --> HW_GPIO
+DRV_TIM --> HW_TIM
+DRV_I2C --> HW_I2C
+DRV_EXTI --> HW_EXTI
+
+HW_GPIO --> EXT_LED : PA1..PA4
+HW_TIM --> EXT_BUZ : PA5 (AF1)
+HW_I2C --> EXT_LCD : PB6/PB7 (4.7k +5V)
+EXT_BTN --> HW_EXTI : PB12..PB15
+@enduml
