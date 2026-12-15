@@ -434,7 +434,7 @@ int main(void) {
                 st_entry = 0U; led_off(); buzzer_stop();
                 __disable_irq(); btn_flag = 0U; __enable_irq();
                 lcd_row(0U, "COLOR MEMORY");
-                char row1[17] = "PB10:STRT HI:00 ";
+                char row1[17] = "PRESS STRT HI:00 ";
                 put_u32(&row1[13], hi_score, 1U);
                 lcd_row(1U, row1);
             } else if (pop_btn(&ev, &ts) && ev == BTN_START_ID) {
@@ -523,13 +523,13 @@ int main(void) {
                 lcd_progress(1U); set_u32(&in_timeout, TIMEOUT_MS);
                 rt_start_us = TIM2->CNT; go_state(ST_WAIT_IN);
             } else {
-                /* 3. Round complete winding: LED blink + Next Level jingle (~1.0 s) */
+                /* 3. Round complete: Happy Wheels victory chant ("DA-DA! ... DA-DA-DA!") */
                 score = level; if (score > hi_score) hi_score = score;
-                set_u32(&led_timer, 0U); led_all();
-                buzzer_play(TONE_C1, 120U);
-                lcd_row(0U, "NEXT LEVEL!");
+                led_all(); set_u32(&led_timer, 110U);
+                buzzer_play(TONE_C0, 110U);
+                lcd_row(0U, "VICTORY!");
                 lcd_pair(1U, "SCR:", score, "    HI:", hi_score);
-                set_u32(&st_timer, 160U); go_state(ST_LVL_UP);
+                set_u32(&st_timer, 140U); go_state(ST_LVL_UP);
             }
             break;
 
@@ -537,15 +537,19 @@ int main(void) {
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (st_timer != 0U) break;
             if (sub_step == 0U) {
-                led_off(); buzzer_play(TONE_C2, 120U); set_u32(&st_timer, 160U); sub_step = 1U;
+                led_all(); set_u32(&led_timer, 220U); buzzer_play(TONE_C2, 220U);
+                set_u32(&st_timer, 320U); sub_step = 1U;
             } else if (sub_step == 1U) {
-                led_all(); buzzer_play(TONE_OK, 120U); set_u32(&st_timer, 160U); sub_step = 2U;
+                led_all(); set_u32(&led_timer, 90U);  buzzer_play(TONE_C1, 90U);
+                set_u32(&st_timer, 115U); sub_step = 2U;
             } else if (sub_step == 2U) {
-                led_off(); buzzer_play(TONE_HI, 200U); set_u32(&st_timer, 220U); sub_step = 3U;
+                led_all(); set_u32(&led_timer, 90U);  buzzer_play(TONE_C2, 90U);
+                set_u32(&st_timer, 115U); sub_step = 3U;
             } else if (sub_step == 3U) {
-                led_all(); set_u32(&st_timer, 140U); sub_step = 4U;
+                led_all(); set_u32(&led_timer, 380U); buzzer_play(TONE_OK, 380U);
+                set_u32(&st_timer, 420U); sub_step = 4U;
             } else {
-                led_off(); buzzer_stop();
+                set_u32(&led_timer, 0U); led_off(); buzzer_stop();
                 if (++level > MAX_PAT) { level = 1U; pat_len = 0U; }
                 go_state(ST_WAIT_RAND);
                 set_u32(&st_timer, 160U); sub_step = 2U;
