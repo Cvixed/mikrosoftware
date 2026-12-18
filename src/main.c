@@ -45,24 +45,30 @@ typedef struct { char ch; uint8_t col[5]; } VGlyph_t;
 /* TIM4 half-period ARR @ 1 MHz: ARR = (500000 / freq_Hz) - 1; 0 = rest */
 static const uint16_t color_arr[4] = { 477U, 378U, 318U, 252U };
 
-/* Mario Coin: B5 (988 Hz) -> E6 (1319 Hz) */
+/* Mario Coin (from clip_1): B5 (988 Hz, 85ms) -> E6 (1319 Hz, 420ms) */
 static const SfxStep_t sfx_coin[] = {
-    { 505U, 65U }, { 378U, 190U }
+    { 505U, 85U }, { 378U, 420U }
 };
 
-/* Happy Wheels Victory: "DA-DA! ... DA-DA-DA!" (synced LED flash) */
+/* Happy Wheels Victory (from clip_2): C - C - G - D - G - A->C! + shimmer */
 static const SfxStep_t sfx_victory[] = {
-    { 477U, 110U }, { 0U, 30U },
-    { 318U, 230U }, { 0U, 110U },
-    { 378U, 95U },  { 0U, 25U },
-    { 318U, 95U },  { 0U, 25U },
-    { 238U, 420U }
+    { 477U, 155U }, { 0U,   90U  },
+    { 477U, 150U }, { 0U,   15U  },
+    { 318U, 260U }, { 0U,   15U  },
+    { 425U, 240U }, { 0U,   15U  },
+    { 318U, 335U }, { 0U,   15U  },
+    { 283U, 85U  },
+    { 238U, 620U }, { 0U,   20U  },
+    { 159U, 55U  }, { 189U, 55U  }, { 159U, 55U }, { 238U, 280U }
 };
 
-/* Lego Yoda Death Scream: sweeping shrill drop 2637 Hz -> 370 Hz */
+/* Lego Yoda Death Scream (from clip_0): 812->975Hz peak + raspy 900/862Hz vibrato (~1.05s) */
 static const SfxStep_t sfx_yoda[] = {
-    { 189U, 70U }, { 225U, 70U }, { 200U, 65U }, { 284U, 85U },
-    { 425U, 100U }, { 637U, 120U }, { 955U, 150U }, { 1350U, 230U }
+    { 615U, 25U }, { 554U, 25U }, { 532U, 30U }, { 512U, 70U },
+    { 205U, 20U }, { 525U, 60U }, { 554U, 80U }, { 262U, 20U },
+    { 554U, 90U }, { 547U, 75U }, { 539U, 75U }, { 493U, 30U },
+    { 554U, 90U }, { 561U, 70U }, { 579U, 85U }, { 554U, 75U },
+    { 579U, 130U }
 };
 
 static const SfxStep_t sfx_lvl_ok[] = {
