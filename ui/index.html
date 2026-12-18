@@ -52,10 +52,10 @@
     width: 100%;
     height: 100dvh;
     background: var(--surface);
-    padding: 16px 22px 20px;
+    padding: 10px 16px 12px;
     display: grid;
     grid-template-rows: auto 1fr;
-    gap: 16px;
+    gap: 10px;
   }
 
   /* Top header strip */
@@ -64,64 +64,64 @@
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 16px;
-    padding-bottom: 16px;
+    gap: 12px;
+    padding-bottom: 10px;
     border-bottom: 1px solid var(--line);
   }
 
   .brand {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
   }
 
   .swatch-strip {
     display: grid;
-    grid-template-columns: repeat(2, 12px);
+    grid-template-columns: repeat(2, 10px);
     gap: 3px;
   }
   .swatch-strip span {
-    width: 12px;
-    height: 12px;
+    width: 10px;
+    height: 10px;
     border-radius: 3px;
   }
 
   .brand h1 {
-    font-size: 22px;
+    font-size: 19px;
     font-weight: 700;
     letter-spacing: -0.02em;
     line-height: 1.15;
   }
   .brand p {
-    font-size: 13px;
+    font-size: 12px;
     color: var(--muted);
-    margin-top: 2px;
+    margin-top: 1px;
   }
 
   .header-right {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
   .clock-readout {
     display: flex;
     align-items: baseline;
-    gap: 16px;
+    gap: 14px;
     background: var(--recessed);
     border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 8px 16px;
+    border-radius: 10px;
+    padding: 6px 12px;
     font-variant-numeric: tabular-nums;
   }
   .clock-item small {
-    font-size: 12px;
+    font-size: 11px;
     color: var(--muted);
-    margin-right: 6px;
+    margin-right: 5px;
   }
   .clock-item strong {
-    font-size: 20px;
+    font-size: 17px;
     font-weight: 700;
   }
 
@@ -131,9 +131,9 @@
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--ink);
-    border-radius: 10px;
-    padding: 10px 16px;
-    font-size: 14px;
+    border-radius: 9px;
+    padding: 8px 13px;
+    font-size: 13px;
     font-weight: 500;
     transition: background-color 0.14s ease, transform 0.08s ease, border-color 0.14s ease;
   }
@@ -153,11 +153,11 @@
   }
   .btn-uart.connected:hover { background: var(--green-dark); border-color: var(--green-dark); }
 
-  /* Widescreen 2-column full-height workspace */
+  /* Widescreen 2-column compact full-height workspace */
   .workspace {
     display: grid;
-    grid-template-columns: 1.12fr 0.88fr;
-    gap: 18px;
+    grid-template-columns: 0.94fr 1.06fr;
+    gap: 12px;
     align-items: stretch;
     min-height: 0;
   }
@@ -166,11 +166,11 @@
   .stage {
     background: var(--recessed);
     border: 1px solid var(--line);
-    border-radius: 16px;
-    padding: 18px;
+    border-radius: 14px;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 10px;
     min-height: 0;
   }
 
@@ -178,9 +178,9 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 16px;
-    padding: 16px 18px;
-    border-radius: 14px;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 12px;
     background: var(--surface);
     border: 2px solid var(--line);
     transition: border-color 0.2s ease, background-color 0.2s ease;
@@ -190,22 +190,22 @@
   .status-banner.win { border-color: var(--yellow); background: var(--yellow-tint); }
 
   .status-title {
-    font-size: 26px;
+    font-size: 21px;
     font-weight: 700;
     letter-spacing: -0.02em;
     line-height: 1.15;
   }
   .status-desc {
-    font-size: 14px;
+    font-size: 12.5px;
     color: var(--muted);
-    margin-top: 4px;
+    margin-top: 2px;
   }
   .status-badge {
-    font-size: 15px;
+    font-size: 13.5px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    padding: 8px 14px;
-    border-radius: 10px;
+    padding: 6px 12px;
+    border-radius: 9px;
     background: var(--recessed);
     border: 1px solid var(--line);
     white-space: nowrap;
@@ -216,16 +216,16 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     grid-template-rows: 1fr 1fr;
-    gap: 14px;
+    gap: 10px;
     flex: 1;
     min-height: 0;
   }
 
   .pad {
     height: 100%;
-    min-height: 120px;
-    border-radius: 16px;
-    padding: 18px 20px;
+    min-height: 110px;
+    border-radius: 14px;
+    padding: 12px 15px;
     border: 2px solid transparent;
     display: flex;
     flex-direction: column;
@@ -238,15 +238,15 @@
   }
 
   .pad-head { z-index: 1; }
-  .pad-name { font-size: 20px; font-weight: 700; }
-  .pad-role { font-size: 13px; opacity: 0.9; margin-top: 2px; }
+  .pad-name { font-size: 18px; font-weight: 700; line-height: 1.15; }
+  .pad-role { font-size: 12px; opacity: 0.9; margin-top: 2px; }
   .pad-foot {
     z-index: 1;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 12px;
-    opacity: 0.82;
+    font-size: 11.5px;
+    opacity: 0.85;
     font-weight: 500;
   }
   .pad-state { font-weight: 700; }
@@ -256,12 +256,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 76px;
+    min-height: 0;
     position: relative;
+    padding: 2px 0;
   }
   .pad-led svg {
-    width: 88px;
-    height: 88px;
+    width: clamp(128px, 21vh, 210px);
+    height: clamp(128px, 21vh, 210px);
+    max-width: 100%;
+    max-height: 100%;
     overflow: visible;
     transition: transform 0.12s ease, filter 0.12s ease;
   }
@@ -393,27 +396,27 @@
   .telemetry {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 10px;
     min-height: 0;
   }
 
   .section-box {
     background: var(--recessed);
     border: 1px solid var(--line);
-    border-radius: 16px;
-    padding: 16px 18px;
+    border-radius: 14px;
+    padding: 12px 14px;
   }
 
   .section-box h2 {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
-    margin-bottom: 12px;
+    margin-bottom: 9px;
     display: flex;
     justify-content: space-between;
     align-items: center;
   }
   .section-box h2 span {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
@@ -422,18 +425,18 @@
   .level-segments {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 8px;
-    margin-bottom: 14px;
+    gap: 6px;
+    margin-bottom: 10px;
   }
   .seg {
-    height: 36px;
+    height: 32px;
     border-radius: 8px;
     background: var(--surface);
     border: 1px solid var(--line);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
     color: var(--muted);
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -530,7 +533,7 @@
         <span style="background:var(--red)"></span>
       </div>
       <div>
-        <h1>Color Memory</h1>
+        <h1>Color Memory Pattern</h1>
         <p id="uartState">STM32F411 UART 115200 bps · Belum terhubung</p>
       </div>
     </div>
