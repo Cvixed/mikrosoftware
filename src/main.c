@@ -96,8 +96,10 @@ static const VGlyph_t vfont[] = {
     { 'H', { 0x1F, 0x04, 0x04, 0x04, 0x1F } },
     { 'I', { 0x11, 0x11, 0x1F, 0x11, 0x11 } },
     { 'K', { 0x1F, 0x04, 0x0A, 0x11, 0x00 } },
+    { 'L', { 0x1F, 0x01, 0x01, 0x01, 0x01 } },
     { 'M', { 0x1F, 0x08, 0x04, 0x08, 0x1F } },
     { 'N', { 0x1F, 0x08, 0x04, 0x02, 0x1F } },
+    { '/', { 0x01, 0x02, 0x04, 0x08, 0x10 } }, /* Pemisah pecah angka */
     { 'v', { 0x08, 0x0C, 0x07, 0x0C, 0x08 } }, /* Kursor panah bawah */
     { '>', { 0x1F, 0x0E, 0x04, 0x00, 0x00 } }, /* Watch / Play */
     { '?', { 0x08, 0x10, 0x15, 0x18, 0x00 } }, /* Giliran tebak */
@@ -139,7 +141,7 @@ static volatile uint8_t  sfx_idx, sfx_len, sfx_sync_led;
 static uint8_t  lcd_addr = 0x4EU, lcd_ok;
 static char     vfb[16][2];
 static uint32_t rt_start_us, rt_us, lfsr = 0xA5C35A3CUL;
-static uint32_t game_start_ms, game_total_ms, sum_rt_ms;
+static uint32_t game_start_ms, game_total_ms, sum_rt_ms, last_lcd_sec;
 static uint16_t guess_cnt;
 static State_t  state = ST_IDLE;
 static Diff_t   diff = DIFF_EASY;
@@ -522,13 +524,23 @@ static void lcd_vmenu(uint8_t hl_idx) {
     lcd_vflush();
 }
 
-static void lcd_vplay(char icon, uint32_t rt_ms) {
+static void lcd_set_mmss(uint32_t tot_ms) {
+    uint32_t s = tot_ms / 1000U;
+    uint32_t mm = s / 60U, ss = s % 60U;
+    if (mm > 99U) mm = 99U;
+    vfb[11][0] = (char)('0' + (mm / 10U));  /* 2 digit atas = Menit (MM) */
+    vfb[11][1] = (char)('0' + (mm % 10U));
+    vfb[12][0] = (char)('0' + (ss / 10U));  /* 2 digit bawah = Detik (SS) */
+    vfb[12][1] = (char)('0' + (ss % 10U));
+}
+
+static void lcd_vplay(char icon, uint32_t tot_ms) {
     static const char dc[4] = { 'E', 'N', 'H', 'I' };
     vfb_clear();
     vfb[0][0] = '#'; vfb[0][1] = '#';
-    vfb[1][0] = dc[(uint8_t)diff];
-    vfb[1][1] = (char)('0' + level);
-    vfb[2][0] = icon;
+    vfb[1][0] = 'L';
+    vfb[1][1] = (char)('0' + level);        /* Jelas: L1, L2, L3, L4, L5 */
+    vfb[2][0] = dc[(uint8_t)diff];
     vfb[2][1] = icon;
     vfb[3][0] = '-'; vfb[3][1] = '-';
 
@@ -542,52 +554,33 @@ static void lcd_vplay(char icon, uint32_t rt_ms) {
         else             vfb[9U - i][1] = '-';
     }
     vfb[10][0] = '-'; vfb[10][1] = '-';
-
-    if (rt_ms > 0U) {
-        if (rt_ms > 999U) rt_ms = 999U;
-        vfb[11][0] = (rt_ms >= 100U) ? (char)('0' + (rt_ms / 100U)) : '.';
-        vfb[11][1] = (rt_ms >= 10U)  ? (char)('0' + ((rt_ms / 10U) % 10U)) : '.';
-        vfb[12][0] = (char)('0' + (rt_ms % 10U));
-        vfb[12][1] = 'M';
-        vfb[13][0] = '-'; vfb[13][1] = '-';
-        vfb[14][0] = icon; vfb[14][1] = icon;
-    } else {
-        vfb[11][0] = (char)('0' + in_i);
-        vfb[11][1] = (char)('0' + pat_len);
-        vfb[12][0] = '.'; vfb[12][1] = '.';
-        vfb[13][0] = (char)('0' + level);
-        vfb[13][1] = '5';
-        vfb[14][0] = '-'; vfb[14][1] = '-';
-    }
+    lcd_set_mmss(tot_ms);
+    vfb[13][0] = '-'; vfb[13][1] = '-';
+    vfb[14][0] = icon; vfb[14][1] = icon;
     vfb[15][0] = '#'; vfb[15][1] = '#';
+    last_lcd_sec = tot_ms / 1000U;
     lcd_vflush();
 }
 
 static void lcd_vend(char icon, uint32_t tot_ms) {
     static const char dc[4] = { 'E', 'N', 'H', 'I' };
-    uint32_t s = (tot_ms + 500U) / 1000U;
-    if (s > 999U) s = 999U;
     uint8_t done = (icon == '*') ? MAX_LEVELS : (uint8_t)(level - 1U);
 
     vfb_clear();
     vfb[0][0] = '#'; vfb[0][1] = '#';
     vfb[1][0] = icon; vfb[1][1] = icon;
-    vfb[2][0] = dc[(uint8_t)diff];
-    vfb[2][1] = (char)('0' + level);
+    vfb[2][0] = 'L';
+    vfb[2][1] = (char)('0' + level);        /* Jelas: L1..L5 */
     vfb[3][0] = '-'; vfb[3][1] = '-';
 
     for (uint8_t i = 0U; i < MAX_LEVELS; i++) {
         vfb[8U - i][0] = (i < done) ? '#' : '.';
         vfb[8U - i][1] = (i < done) ? '#' : '.';
     }
-    vfb[9][0] = '-';
-    vfb[9][1] = '-';
+    vfb[9][0] = dc[(uint8_t)diff];
+    vfb[9][1] = icon;
     vfb[10][0] = '-'; vfb[10][1] = '-';
-
-    vfb[11][0] = (s >= 100U) ? (char)('0' + (s / 100U)) : '.';
-    vfb[11][1] = (s >= 10U)  ? (char)('0' + ((s / 10U) % 10U)) : '.';
-    vfb[12][0] = (char)('0' + (s % 10U));
-    vfb[12][1] = 's';
+    lcd_set_mmss(tot_ms);
     vfb[13][0] = '-'; vfb[13][1] = '-';
     vfb[14][0] = icon; vfb[14][1] = icon;
     vfb[15][0] = '#'; vfb[15][1] = '#';
@@ -794,7 +787,7 @@ int main(void) {
                 pat_buf[i] = c;
             }
             play_i = 0U; in_i = 0U; last_ok = -1; last_col = -1;
-            lcd_vplay('>', 0U);
+            lcd_vplay('>', get_total_ms());
             go_state(ST_SHOW);
             uart_emit("GEN", 0U);
             break;
@@ -816,7 +809,7 @@ int main(void) {
             } else if (sub_step == 2U && st_timer == 0U) {
                 if (++play_i < pat_len) { sub_step = 0U; break; }
                 in_i = 0U; btn_flush();
-                lcd_vplay('?', 0U);
+                lcd_vplay('?', get_total_ms());
                 set_u32(&in_timeout, TIMEOUT_MS);
                 set_u32(&ui_tick, 120U);
                 rt_start_us = TIM2->CNT;
@@ -841,6 +834,8 @@ int main(void) {
                 go_state(ST_CHECK);
             } else if (ui_tick == 0U) {
                 set_u32(&ui_tick, 150U);
+                uint32_t tms = get_total_ms();
+                if ((tms / 1000U) != last_lcd_sec) lcd_vplay((last_ok == 1) ? '+' : '?', tms);
                 uart_emit("TICK", in_timeout);
             }
             break;
@@ -859,7 +854,7 @@ int main(void) {
             sfx_play(sfx_coin, (uint8_t)(sizeof(sfx_coin) / sizeof(sfx_coin[0])), 0U);
 
             if (in_i < pat_len) {
-                lcd_vplay('+', rt_ms);
+                lcd_vplay('+', get_total_ms());
                 set_u32(&in_timeout, TIMEOUT_MS);
                 set_u32(&ui_tick, 150U);
                 rt_start_us = TIM2->CNT;
@@ -869,7 +864,7 @@ int main(void) {
                 score = level; if (score > hi_score) hi_score = score;
                 led_all(); set_u32(&led_timer, 280U);
                 sfx_play(sfx_lvl_ok, (uint8_t)(sizeof(sfx_lvl_ok) / sizeof(sfx_lvl_ok[0])), 0U);
-                lcd_vplay('*', rt_ms);
+                lcd_vplay('*', get_total_ms());
                 set_u32(&st_timer, LEVEL_PAUSE_MS);
                 go_state(ST_LVL_UP);
                 uart_emit("LVL_CLEAR", 0U);
@@ -893,6 +888,8 @@ int main(void) {
                 go_state(ST_GEN);
             } else if (ui_tick == 0U) {
                 set_u32(&ui_tick, 200U);
+                uint32_t tms = get_total_ms();
+                if ((tms / 1000U) != last_lcd_sec) lcd_vplay('*', tms);
                 uart_emit("LVL_WAIT", st_timer);
             }
             break;
