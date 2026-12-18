@@ -10,6 +10,11 @@
 #define LED_SWAP_PA2_PA3    1U
 #endif
 
+/* 0 = Header LCD fisik berada di KIRI (diputar 90 deg CCW); 1 = Header di KANAN (CW) */
+#ifndef LCD_VERT_CW
+#define LCD_VERT_CW         0U
+#endif
+
 #define I2C_TIMEOUT         1500U
 #define UART_BAUD_BRR_115K  0x008BU     /* 16 MHz / (16 * 8.6875) = 115108 bps */
 #define LED_ALL_SET_BSRR    0x0000001EUL
@@ -20,7 +25,9 @@
 #define BTN_START_ID        4U
 #define MAX_LEVELS          5U
 #define MAX_PAT             6U
-#define DEBOUNCE_MS         8U
+#define PRESS_DEB_MS        22U         /* Anti-glitch tekan 22 ms */
+#define REL_DEB_MS          60U         /* Anti-double-touch lepas 60 ms */
+#define BTN_COOLDOWN_MS     160U        /* Jeda minimum re-trigger tombol yang sama */
 #define TIMEOUT_MS          5000U
 #define LEVEL_PAUSE_MS      2500U       /* Jeda lihat statistik tiap level selesai */
 #define LFSR_POLY           0x80200003UL
@@ -33,9 +40,10 @@ typedef enum {
 } State_t;
 
 typedef struct { uint16_t arr; uint16_t ms; } SfxStep_t;
+typedef struct { char ch; uint8_t col[5]; } VGlyph_t;
 
 /* TIM4 half-period ARR @ 1 MHz: ARR = (500000 / freq_Hz) - 1; 0 = rest */
-static const uint16_t color_arr[4] = { 477U, 378U, 318U, 252U }; /* 1047, 1319, 1568, 1976 Hz */
+static const uint16_t color_arr[4] = { 477U, 378U, 318U, 252U };
 
 /* Mario Coin: B5 (988 Hz) -> E6 (1319 Hz) */
 static const SfxStep_t sfx_coin[] = {
@@ -65,6 +73,35 @@ static const SfxStep_t sfx_start[] = {
     { 378U, 100U }, { 238U, 180U }
 };
 
+/* Font 5x5 tegak (bit4 = piksel atas, bit0 = piksel bawah) untuk LCD 16x2 berdiri 90 deg */
+static const VGlyph_t vfont[] = {
+    { '0', { 0x1F, 0x11, 0x11, 0x11, 0x1F } },
+    { '1', { 0x00, 0x09, 0x1F, 0x01, 0x00 } },
+    { '2', { 0x17, 0x15, 0x15, 0x15, 0x1D } },
+    { '3', { 0x15, 0x15, 0x15, 0x15, 0x1F } },
+    { '4', { 0x1C, 0x04, 0x04, 0x04, 0x1F } },
+    { '5', { 0x1D, 0x15, 0x15, 0x15, 0x17 } },
+    { '6', { 0x1F, 0x15, 0x15, 0x15, 0x17 } },
+    { '7', { 0x10, 0x10, 0x13, 0x14, 0x18 } },
+    { '8', { 0x1F, 0x15, 0x15, 0x15, 0x1F } },
+    { '9', { 0x1D, 0x15, 0x15, 0x15, 0x1F } },
+    { 'B', { 0x1F, 0x15, 0x15, 0x15, 0x0A } },
+    { 'E', { 0x1F, 0x15, 0x15, 0x15, 0x11 } },
+    { 'H', { 0x1F, 0x04, 0x04, 0x04, 0x1F } },
+    { 'I', { 0x11, 0x11, 0x1F, 0x11, 0x11 } },
+    { 'K', { 0x1F, 0x04, 0x0A, 0x11, 0x00 } },
+    { 'M', { 0x1F, 0x08, 0x04, 0x08, 0x1F } },
+    { 'N', { 0x1F, 0x08, 0x04, 0x02, 0x1F } },
+    { 'v', { 0x08, 0x0C, 0x07, 0x0C, 0x08 } }, /* Kursor panah bawah */
+    { '>', { 0x1F, 0x0E, 0x04, 0x00, 0x00 } }, /* Watch / Play */
+    { '?', { 0x08, 0x10, 0x15, 0x18, 0x00 } }, /* Giliran tebak */
+    { '+', { 0x02, 0x01, 0x02, 0x04, 0x08 } }, /* Benar / Centang */
+    { 'X', { 0x11, 0x0A, 0x04, 0x0A, 0x11 } }, /* Salah / Kalah */
+    { '*', { 0x04, 0x15, 0x0E, 0x15, 0x04 } }, /* Menang / Victory */
+    { '#', { 0x1F, 0x1F, 0x1F, 0x1F, 0x1F } }, /* Bar penuh */
+    { '-', { 0x00, 0x04, 0x04, 0x04, 0x00 } }  /* Bar kosong */
+};
+
 #if LED_SWAP_PA2_PA3
 static const uint32_t led_pin_map[4] = { (1UL << 1), (1UL << 3), (1UL << 2), (1UL << 4) };
 #else
@@ -76,7 +113,7 @@ static const uint16_t btn_pin_mask[5] = {
 };
 
 /* Difficulty tables: Easy(<=3), Normal(<=4), Hard(<=6), Impossible(<=6 super fast) */
-static const uint8_t  diff_len[4][MAX_LEVELS] = {
+static const uint8_t diff_len[4][MAX_LEVELS] = {
     { 1U, 2U, 2U, 3U, 3U },             /* Easy: maks 3 kombinasi */
     { 2U, 2U, 3U, 4U, 4U },             /* Normal: maks 4 kombinasi */
     { 2U, 3U, 4U, 5U, 6U },             /* Hard: maks 6 kombinasi */
@@ -88,12 +125,14 @@ static const char *const diff_names[4] = { "EASY", "NORMAL", "HARD", "IMPOSSIBLE
 
 static volatile uint32_t ms_tick, st_timer, in_timeout, buz_timer, led_timer, ui_tick;
 static volatile uint32_t cand_ts[5], btn_ts_us;
+static volatile uint16_t btn_cool[5];
 static volatile uint8_t  btn_cnt[5], btn_stable, btn_flag, btn_id;
 
 static const SfxStep_t * volatile sfx_ptr;
 static volatile uint8_t  sfx_idx, sfx_len, sfx_sync_led;
 
 static uint8_t  lcd_addr = 0x4EU, lcd_ok;
+static char     vfb[16][2];
 static uint32_t rt_start_us, rt_us, lfsr = 0xA5C35A3CUL;
 static uint32_t game_start_ms, game_total_ms, sum_rt_ms;
 static uint16_t guess_cnt;
@@ -126,7 +165,6 @@ static void i2c_bus_recover(void) {
 }
 
 static void hw_init(void) {
-    /* Clock: HSI 16 MHz, AHB/APB1/APB2 = /1 (RM0383 6.3) */
     RCC->CR |= RCC_CR_HSION;
     while ((RCC->CR & RCC_CR_HSIRDY) == 0U) { }
     RCC->CFGR = 0U;
@@ -139,33 +177,30 @@ static void hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN | RCC_APB2ENR_USART1EN; (void)RCC->APB2ENR;
     __DSB();
 
-    /* TIM2: 32-bit 1 us free-running */
     TIM2->CR1 = 0U; TIM2->PSC = 15U; TIM2->ARR = 0xFFFFFFFFUL;
     TIM2->EGR = TIM_EGR_UG; TIM2->SR = 0U; TIM2->CR1 = TIM_CR1_CEN;
 
-    /* GPIOA: PA1..PA5 Push-Pull Output | PA9(TX)/PA10(RX) USART1 AF7 (preserves PA13/PA14 SWD) */
+    /* PA1..PA5 Push-Pull Output | PA9(TX)/PA10(RX) USART1 AF7 (preserves PA13/PA14 SWD) */
     GPIOA->MODER   = (GPIOA->MODER   & ~0x003C0FFCUL) | 0x00280554UL;
     GPIOA->OTYPER &= ~0x0000003EUL;
     GPIOA->OSPEEDR = (GPIOA->OSPEEDR & ~0x003C0FFCUL) | 0x00280554UL;
-    GPIOA->PUPDR   = (GPIOA->PUPDR   & ~0x003C0FFCUL) | 0x00100000UL; /* Pull-up on PA10 RX */
-    GPIOA->AFR[1]  = (GPIOA->AFR[1]  & ~0x00000FF0UL) | 0x00000770UL; /* PA9/PA10 = AF7 */
+    GPIOA->PUPDR   = (GPIOA->PUPDR   & ~0x003C0FFCUL) | 0x00100000UL;
+    GPIOA->AFR[1]  = (GPIOA->AFR[1]  & ~0x00000FF0UL) | 0x00000770UL;
     GPIOA->BSRR    = LED_ALL_RST_BSRR | BUZ_RST;
 
-    /* USART1: 115200 bps 8N1 @ PCLK2 = 16 MHz (PA9=TX->USB-TTL RX, PA10=RX<-USB-TTL TX) */
+    /* USART1: 115200 bps 8N1 @ PCLK2 = 16 MHz */
     USART1->CR1 = 0U;
     USART1->BRR = UART_BAUD_BRR_115K;
     USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
 
     i2c_bus_recover();
 
-    /* GPIOB: PB6/PB7 AF4 Open-Drain (I2C1), PB10 & PB12..15 Input Pull-Up */
     GPIOB->MODER   = (GPIOB->MODER   & ~0xFF30F000UL) | 0x0000A000UL;
     GPIOB->OTYPER |=  0x000000C0UL;
     GPIOB->OSPEEDR = (GPIOB->OSPEEDR & ~0x0000F000UL) | 0x0000A000UL;
     GPIOB->PUPDR   = (GPIOB->PUPDR   & ~0xFF30F000UL) | 0x55100000UL;
     GPIOB->AFR[0]  = (GPIOB->AFR[0]  & ~0xFF000000UL) | 0x44000000UL;
 
-    /* TIM3: 16-bit 1 ms IRQ | TIM4: Buzzer */
     TIM3->CR1 = 0U; TIM3->PSC = 15U; TIM3->ARR = 999U;
     TIM3->EGR = TIM_EGR_UG; TIM3->SR = 0U;
     TIM3->DIER = TIM_DIER_UIE; TIM3->CR1 = TIM_CR1_URS | TIM_CR1_CEN;
@@ -175,7 +210,6 @@ static void hw_init(void) {
     TIM4->EGR = TIM_EGR_UG; TIM4->SR = 0U; TIM4->DIER = TIM_DIER_UIE;
 #endif
 
-    /* SYSCFG & EXTI10 (PB10) + EXTI12..15 (PB12..15) Falling-Edge */
     SYSCFG->EXTICR[2] = (SYSCFG->EXTICR[2] & ~0x00000F00UL) | 0x00000100UL;
     SYSCFG->EXTICR[3] = (SYSCFG->EXTICR[3] & ~0x0000FFFFUL) | 0x00001111UL;
     EXTI->RTSR &= ~BTN_ALL_MASK;
@@ -302,7 +336,7 @@ static void uart_emit(const char *ev_tag, uint32_t rem_ms) {
     uart_puts("}\n");
 }
 
-/* --- I2C1 (100 kHz, Fail-Fast Timeout-Guarded) & HD44780 4-Bit LCD --- */
+/* --- I2C1 & 90-Degree Upright Vertical HD44780 16x2 LCD Driver --- */
 static void i2c1_init(void) {
     I2C1->CR1 = I2C_CR1_SWRST; delay_us(5U); I2C1->CR1 = 0U;
     I2C1->CR2 = 16U; I2C1->OAR1 = (1U << 14);
@@ -388,62 +422,132 @@ static void lcd_init(void) {
     (void)lcd_byte(0x0CU, 0U);
 }
 
-static void lcd_row(uint8_t r, const char *s) {
+static void vfb_clear(void) {
+    for (uint8_t r = 0U; r < 16U; r++) { vfb[r][0] = ' '; vfb[r][1] = ' '; }
+}
+
+static void lcd_upload_vglyph(uint8_t slot, char ch) {
+    const uint8_t *col = 0;
+    for (uint8_t i = 0U; i < (uint8_t)(sizeof(vfont) / sizeof(vfont[0])); i++) {
+        if (vfont[i].ch == ch) { col = vfont[i].col; break; }
+    }
+    if (!col) return;
+    if (lcd_byte((uint8_t)(0x40U + (slot << 3)), 0U)) { lcd_ok = 0U; return; }
+    for (uint8_t r = 0U; r < 8U; r++) {
+        uint8_t b = 0U;
+        if (r < 5U) {
+#if LCD_VERT_CW
+            b = col[4U - r];
+#else
+            uint8_t src = col[r];
+            for (uint8_t y = 0U; y < 5U; y++) {
+                if ((src & (1U << (4U - y))) != 0U) b |= (uint8_t)(1U << y);
+            }
+#endif
+        }
+        if (lcd_byte(b, 1U)) { lcd_ok = 0U; return; }
+    }
+}
+
+static void lcd_vflush(void) {
     if (!lcd_ok) return;
-    if (lcd_byte((uint8_t)(0x80U | (r ? 0x40U : 0x00U)), 0U)) { lcd_ok = 0U; return; }
+    char used[8] = { 0 };
+    uint8_t n_used = 0U;
+    uint8_t out0[16], out1[16];
+
+    for (uint8_t vr = 0U; vr < 16U; vr++) {
+        for (uint8_t vc = 0U; vc < 2U; vc++) {
+            char ch = vfb[vr][vc];
+            uint8_t code = (uint8_t)' ';
+            if (ch != ' ') {
+                uint8_t found = 0xFFU;
+                for (uint8_t s = 0U; s < n_used; s++) {
+                    if (used[s] == ch) { found = s; break; }
+                }
+                if (found == 0xFFU && n_used < 8U) {
+                    found = n_used;
+                    used[n_used++] = ch;
+                    lcd_upload_vglyph(found, ch);
+                    if (!lcd_ok) return;
+                }
+                if (found != 0xFFU) code = found;
+            }
+#if LCD_VERT_CW
+            if (vc == 0U) out1[vr] = code;
+            else          out0[vr] = code;
+#else
+            if (vc == 0U) out0[15U - vr] = code;
+            else          out1[15U - vr] = code;
+#endif
+        }
+    }
+    if (lcd_byte(0x80U, 0U)) { lcd_ok = 0U; return; }
     for (uint8_t i = 0U; i < 16U; i++) {
-        if (lcd_byte((uint8_t)(*s ? *s++ : ' '), 1U)) { lcd_ok = 0U; return; }
+        if (lcd_byte(out0[i], 1U)) { lcd_ok = 0U; return; }
+    }
+    if (lcd_byte(0xC0U, 0U)) { lcd_ok = 0U; return; }
+    for (uint8_t i = 0U; i < 16U; i++) {
+        if (lcd_byte(out1[i], 1U)) { lcd_ok = 0U; return; }
     }
 }
 
-static void lcd_show_hdr(const char *tag) {
-    static const char *const short_d[4] = { "ESY", "NRM", "HRD", "IMP" };
-    char buf[17]; uint8_t p = 0U;
-    const char *d = short_d[(uint8_t)diff];
-    while (*d) buf[p++] = *d++;
-    buf[p++] = ' '; buf[p++] = 'L';
-    buf[p++] = (char)('0' + level); buf[p++] = '/'; buf[p++] = (char)('0' + MAX_LEVELS);
-    buf[p++] = ' ';
-    while (*tag && p < 16U) buf[p++] = *tag++;
-    buf[p] = '\0';
-    lcd_row(0U, buf);
-}
-
-static void lcd_show_bar(uint8_t ok_flag, uint32_t ms) {
-    char buf[17]; uint8_t p = 0U;
-    buf[p++] = '[';
-    for (uint8_t i = 0U; i < 6U; i++) {
-        buf[p++] = (i < pat_len) ? ((i < in_i) ? '#' : '-') : ' ';
+static void lcd_vmenu(uint8_t hl_idx) {
+    static const char rows[4][2] = { {'B','E'}, {'H','N'}, {'K','H'}, {'M','I'} };
+    vfb_clear();
+    for (uint8_t i = 0U; i < 4U; i++) {
+        uint8_t base = (uint8_t)(i * 3U + 1U);
+        if (i == hl_idx) vfb[base][0] = 'v';
+        vfb[base + 1U][0] = rows[i][0];
+        vfb[base + 1U][1] = rows[i][1];
     }
-    buf[p++] = ']'; buf[p++] = ' ';
-    if (ok_flag == 1U) {
-        buf[p++] = 'O'; buf[p++] = 'K'; buf[p++] = ' ';
-        if (ms > 9999U) ms = 9999U;
-        p = (uint8_t)(p + put_u32(&buf[p], ms, 0U));
-        if (p <= 15U) buf[p++] = 'm';
-    } else {
-        const char *t = "GO!";
-        while (*t) buf[p++] = *t++;
+    lcd_vflush();
+}
+
+static void lcd_vplay(char icon, uint32_t rt_ms) {
+    static const char dc[4] = { 'E', 'N', 'H', 'I' };
+    vfb_clear();
+    vfb[0][0] = dc[(uint8_t)diff];
+    vfb[0][1] = (char)('0' + level);
+    vfb[1][0] = icon;
+    vfb[1][1] = icon;
+    /* Bar vertikal: Kolom Kiri = Level (1..5), Kolom Kanan = Kombinasi (1..6) */
+    for (uint8_t i = 0U; i < MAX_LEVELS; i++) {
+        vfb[7U - i][0] = (i < level) ? '#' : '-';
     }
-    buf[p] = '\0';
-    lcd_row(1U, buf);
+    for (uint8_t i = 0U; i < pat_len; i++) {
+        vfb[8U - i][1] = (i < in_i) ? '#' : '-';
+    }
+    /* Kecepatan tebak ms di baris bawah (<=3 digit unik agar muat 8 slot CGRAM) */
+    if (rt_ms > 0U) {
+        if (rt_ms > 999U) rt_ms = 999U;
+        if (rt_ms >= 100U) vfb[11][0] = (char)('0' + (rt_ms / 100U));
+        if (rt_ms >= 10U)  vfb[11][1] = (char)('0' + ((rt_ms / 10U) % 10U));
+        vfb[12][0] = (char)('0' + (rt_ms % 10U));
+    }
+    lcd_vflush();
 }
 
-static void lcd_show_total(const char *title, uint32_t tot_ms) {
-    char buf[17]; uint8_t p = 0U;
-    uint32_t s = tot_ms / 1000U, d = (tot_ms % 1000U) / 100U;
-    lcd_row(0U, title);
-    const char *pre = "TOT:";
-    while (*pre) buf[p++] = *pre++;
-    p = (uint8_t)(p + put_u32(&buf[p], s, 0U));
-    buf[p++] = '.'; buf[p++] = (char)('0' + d); buf[p++] = 's';
-    buf[p++] = ' '; buf[p++] = 'L';
-    buf[p++] = (char)('0' + level); buf[p++] = '/'; buf[p++] = (char)('0' + MAX_LEVELS);
-    buf[p] = '\0';
-    lcd_row(1U, buf);
+static void lcd_vend(char icon, uint32_t tot_ms) {
+    static const char dc[4] = { 'E', 'N', 'H', 'I' };
+    uint32_t s = (tot_ms + 500U) / 1000U;
+    if (s > 999U) s = 999U;
+    vfb_clear();
+    vfb[0][0] = icon; vfb[0][1] = icon;
+    vfb[2][0] = dc[(uint8_t)diff];
+    vfb[2][1] = (char)('0' + level);
+    for (uint8_t i = 0U; i < MAX_LEVELS; i++) {
+        uint8_t done = (icon == '*') ? MAX_LEVELS : (uint8_t)(level - 1U);
+        vfb[8U - i][0] = (i < done) ? '#' : '-';
+        vfb[8U - i][1] = (i < done) ? '#' : '-';
+    }
+    /* Total timer bermain (detik bulat di baris bawah) */
+    if (s >= 100U) vfb[11][0] = (char)('0' + (s / 100U));
+    if (s >= 10U)  vfb[11][1] = (char)('0' + ((s / 10U) % 10U));
+    vfb[12][0] = (char)('0' + (s % 10U));
+    lcd_vflush();
 }
 
-/* --- Interrupt Service Routines (< 3 us) --- */
+/* --- Interrupt Service Routines (< 3 us, Anti-Double-Touch) --- */
 void EXTI15_10_IRQHandler(void) {
     uint32_t ts = TIM2->CNT, pr = EXTI->PR & BTN_ALL_MASK;
     if (pr != 0U) {
@@ -481,19 +585,25 @@ void TIM3_IRQHandler(void) {
         }
     }
 
+    /* 5-channel asymmetric debounce: 22 ms press, 60 ms release, 160 ms same-pin lock */
     uint32_t idr = GPIOB->IDR;
     for (uint8_t k = 0U; k < 5U; k++) {
+        if (btn_cool[k] > 0U) btn_cool[k]--;
         uint8_t pressed = ((idr & btn_pin_mask[k]) == 0U) ? 1U : 0U;
         uint8_t was     = (uint8_t)((btn_stable >> k) & 1U);
         if (pressed != was) {
-            if (++btn_cnt[k] >= DEBOUNCE_MS) {
+            uint8_t need = pressed ? PRESS_DEB_MS : REL_DEB_MS;
+            if (++btn_cnt[k] >= need) {
                 btn_cnt[k] = 0U;
                 if (pressed) {
                     btn_stable |= (uint8_t)(1U << k);
-                    btn_id    = k;
-                    btn_ts_us = cand_ts[k] ? cand_ts[k] : TIM2->CNT;
-                    cand_ts[k] = 0U;
-                    btn_flag  = 1U;
+                    if (btn_cool[k] == 0U) {
+                        btn_cool[k] = BTN_COOLDOWN_MS;
+                        btn_id      = k;
+                        btn_ts_us   = cand_ts[k] ? cand_ts[k] : TIM2->CNT;
+                        cand_ts[k]  = 0U;
+                        btn_flag    = 1U;
+                    }
                 } else {
                     btn_stable &= (uint8_t)~(1U << k);
                 }
@@ -524,6 +634,13 @@ static void go_state(State_t next) { state = next; st_entry = 1U; sub_step = 0U;
 
 static void set_u32(volatile uint32_t *p, uint32_t v) {
     __disable_irq(); *p = v; __enable_irq();
+}
+
+static void btn_flush(void) {
+    __disable_irq();
+    btn_flag = 0U;
+    for (uint8_t k = 0U; k < 5U; k++) cand_ts[k] = 0U;
+    __enable_irq();
 }
 
 static uint8_t pop_btn(uint8_t *id, uint32_t *ts) {
@@ -557,8 +674,7 @@ static void start_game_with_diff(Diff_t d, uint32_t ts) {
     game_start_ms = ms_tick; game_total_ms = 0U;
     set_u32(&led_timer, 0U); led_all();
     sfx_play(sfx_start, 2U, 0U);
-    lcd_show_hdr("START!");
-    lcd_row(1U, diff_names[(uint8_t)diff]);
+    lcd_vplay('>', 0U);
     set_u32(&st_timer, 550U);
     go_state(ST_WAIT_RAND);
     uart_emit("START", 0U);
@@ -572,12 +688,13 @@ static void reset_to_idle(void) {
     go_state(ST_IDLE);
 }
 
-static void fail_game(const char *lcd_title, const char *ev_tag) {
+static void fail_game(const char *ev_tag) {
     game_total_ms = (uint32_t)(ms_tick - game_start_ms);
     last_ok = 0;
     set_u32(&led_timer, 0U); led_red();
     sfx_play(sfx_yoda, (uint8_t)(sizeof(sfx_yoda) / sizeof(sfx_yoda[0])), 0U);
-    lcd_show_total(lcd_title, game_total_ms);
+    lcd_vend('X', game_total_ms);
+    set_u32(&st_timer, 400U);          /* Cegah kepencet ganda saat baru kalah */
     go_state(ST_GAME_OVER);
     uart_emit(ev_tag, 0U);
 }
@@ -592,20 +709,19 @@ int main(void) {
         switch (state) {
         case ST_IDLE:
             if (st_entry) {
-                st_entry = 0U; sub_step = 0U; sfx_stop();
-                __disable_irq(); btn_flag = 0U; __enable_irq();
-                lcd_row(0U, "DIFF: B=E G=N");
-                lcd_row(1U, "Y=HRD R=IMP PB10");
+                st_entry = 0U; sub_step = 0U; sfx_stop(); btn_flush();
+                lcd_vmenu(0U);
                 set_u32(&st_timer, 0U);
                 uart_emit("MENU", 0U);
             } else if (pop_btn(&ev, &ts)) {
                 if (ev < 4U) start_game_with_diff((Diff_t)ev, ts);
                 else         start_game_with_diff(diff, ts);
             } else if (st_timer == 0U) {
-                /* Attract LED scan: cycle Biru -> Hijau -> Kuning -> Merah */
-                led_set(sub_step & 3U);
+                uint8_t idx = (uint8_t)(sub_step & 3U);
+                led_set(idx);
+                lcd_vmenu(idx);
                 sub_step = (uint8_t)((sub_step + 1U) & 3U);
-                set_u32(&st_timer, 260U);
+                set_u32(&st_timer, 320U);
             }
             break;
 
@@ -613,7 +729,6 @@ int main(void) {
             if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
             if (sub_step == 0U && st_timer == 0U) {
                 led_off();
-                lcd_show_hdr("READY!");
                 set_u32(&st_timer, 350U); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
                 (void)lfsr_next();
@@ -631,8 +746,7 @@ int main(void) {
                 pat_buf[i] = c;
             }
             play_i = 0U; in_i = 0U; last_ok = -1; last_col = -1;
-            lcd_show_hdr("WATCH");
-            lcd_show_bar(0U, 0U);
+            lcd_vplay('>', 0U);
             go_state(ST_SHOW);
             uart_emit("GEN", 0U);
             break;
@@ -653,9 +767,8 @@ int main(void) {
                 set_u32(&st_timer, diff_off_ms[(uint8_t)diff]); sub_step = 2U;
             } else if (sub_step == 2U && st_timer == 0U) {
                 if (++play_i < pat_len) { sub_step = 0U; break; }
-                in_i = 0U; __disable_irq(); btn_flag = 0U; __enable_irq();
-                lcd_show_hdr("TURN");
-                lcd_show_bar(0U, 0U);
+                in_i = 0U; btn_flush();
+                lcd_vplay('?', 0U);
                 set_u32(&in_timeout, TIMEOUT_MS);
                 set_u32(&ui_tick, 120U);
                 rt_start_us = TIM2->CNT;
@@ -667,7 +780,7 @@ int main(void) {
         case ST_WAIT_IN:
             if (in_timeout == 0U) {
                 last_col = -1; rt_us = TIMEOUT_MS * 1000U;
-                fail_game("TIME OUT! KALAH", "TIMEOUT");
+                fail_game("TIMEOUT");
                 break;
             }
             if (pop_btn(&ev, &ts)) {
@@ -688,10 +801,9 @@ int main(void) {
             uint32_t rt_ms = rt_us / 1000U;
             if (rt_ms > TIMEOUT_MS) rt_ms = TIMEOUT_MS;
             if (last_btn != pat_buf[in_i]) {
-                fail_game("SALAH! KALAH", "WRONG");
+                fail_game("WRONG");
                 break;
             }
-            /* Iterasi benar: Suara Coin Mario + catat kecepatan */
             last_ok = 1;
             sum_rt_ms += rt_ms;
             guess_cnt++;
@@ -699,29 +811,26 @@ int main(void) {
             sfx_play(sfx_coin, (uint8_t)(sizeof(sfx_coin) / sizeof(sfx_coin[0])), 0U);
 
             if (in_i < pat_len) {
-                lcd_show_hdr("BENAR!");
-                lcd_show_bar(1U, rt_ms);
+                lcd_vplay('+', rt_ms);
                 set_u32(&in_timeout, TIMEOUT_MS);
                 set_u32(&ui_tick, 150U);
                 rt_start_us = TIM2->CNT;
                 go_state(ST_WAIT_IN);
                 uart_emit("HIT_OK", TIMEOUT_MS);
             } else if (level < MAX_LEVELS) {
-                /* Selesai 1 level (belum level 5): jeda lihat stat 2.5 detik */
                 score = level; if (score > hi_score) hi_score = score;
                 led_all(); set_u32(&led_timer, 280U);
                 sfx_play(sfx_lvl_ok, (uint8_t)(sizeof(sfx_lvl_ok) / sizeof(sfx_lvl_ok[0])), 0U);
-                lcd_show_hdr("CLEAR!");
-                lcd_show_bar(1U, rt_ms);
+                lcd_vplay('*', rt_ms);
                 set_u32(&st_timer, LEVEL_PAUSE_MS);
                 go_state(ST_LVL_UP);
                 uart_emit("LVL_CLEAR", 0U);
             } else {
-                /* 5 level berturut-turut berhasil: MENANG + Happy Wheels Victory! */
                 game_total_ms = (uint32_t)(ms_tick - game_start_ms);
                 score = MAX_LEVELS; if (score > hi_score) hi_score = score;
                 sfx_play(sfx_victory, (uint8_t)(sizeof(sfx_victory) / sizeof(sfx_victory[0])), 1U);
-                lcd_show_total("MENANG! VICTORY", game_total_ms);
+                lcd_vend('*', game_total_ms);
+                set_u32(&st_timer, 400U);
                 go_state(ST_VICTORY);
                 uart_emit("VICTORY", 0U);
             }
@@ -741,11 +850,13 @@ int main(void) {
             break;
 
         case ST_VICTORY:
-            if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
+            if (st_entry) { st_entry = 0U; btn_flush(); }
+            if (st_timer == 0U && pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); }
             break;
 
         case ST_GAME_OVER:
-            if (pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); break; }
+            if (st_entry) { st_entry = 0U; btn_flush(); }
+            if (st_timer == 0U && pop_btn(&ev, &ts) && ev == BTN_START_ID) { reset_to_idle(); }
             break;
         }
     }
