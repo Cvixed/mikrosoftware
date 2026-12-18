@@ -792,9 +792,9 @@ function createLedSvg() {
 document.querySelectorAll(".pad-led").forEach(el => { el.innerHTML = createLedSvg(); });
 
 const SFX_URLS = {
-  coin: "sounds/mario_coin.mp3",
-  victory: "sounds/happy_wheels_victory.mp3",
-  lose: "sounds/pacman_death.mp3"
+  coin: "sounds/mario_coin.wav",
+  victory: "sounds/happy_wheels_victory.wav",
+  lose: "sounds/pacman_death.wav"
 };
 const preloadedSfx = Object.fromEntries(
   Object.entries(SFX_URLS).map(([k, url]) => {
@@ -804,15 +804,41 @@ const preloadedSfx = Object.fromEntries(
     return [k, a];
   })
 );
+const rawSfxBytes = {};
+const decodedSfx = {};
+let decodeRequested = false;
+let activeLongSource = null;
+
+Promise.all(
+  Object.entries(SFX_URLS).map(async ([k, url]) => {
+    try {
+      const r = await fetch(url);
+      if (r.ok) rawSfxBytes[k] = await r.arrayBuffer();
+    } catch {}
+  })
+);
+
+function decodeLoadedBuffers(ctx) {
+  if (!ctx || decodeRequested) return;
+  const entries = Object.entries(rawSfxBytes);
+  if (entries.length === 0) return;
+  decodeRequested = true;
+  for (const [k, ab] of entries) {
+    ctx.decodeAudioData(ab.slice(0))
+      .then(buf => { decodedSfx[k] = buf; })
+      .catch(() => {});
+  }
+}
 
 function ensureAudioCtx() {
   if (!soundEnabled) return null;
   if (!audioCtx && ("AudioContext" in window || "webkitAudioContext" in window)) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new Ctx();
+    audioCtx = new Ctx({ latencyHint: "interactive" });
   }
-  if (audioCtx && audioCtx.state === "suspended") {
-    audioCtx.resume().catch(() => {});
+  if (audioCtx) {
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    decodeLoadedBuffers(audioCtx);
   }
   return audioCtx;
 }
@@ -826,15 +852,19 @@ function playTone(freq, ms, type = "square", gainPeak = 0.08) {
   osc.type = type;
   osc.frequency.setValueAtTime(freq, now);
   gain.gain.setValueAtTime(0.001, now);
-  gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.002);
   gain.gain.exponentialRampToValueAtTime(0.001, now + ms / 1000);
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(now);
-  osc.stop(now + ms / 1000 + 0.02);
+  osc.stop(now + ms / 1000 + 0.015);
 }
 
 function stopLongSfx() {
+  if (activeLongSource) {
+    try { activeLongSource.stop(); } catch {}
+    activeLongSource = null;
+  }
   for (const k of ["victory", "lose"]) {
     const a = preloadedSfx[k];
     if (a) { try { a.pause(); a.currentTime = 0; } catch {} }
@@ -842,14 +872,29 @@ function stopLongSfx() {
 }
 
 function playClip(key) {
-  if (!soundEnabled || !preloadedSfx[key]) return;
+  if (!soundEnabled) return;
   if (key !== "coin") stopLongSfx();
+  const ctx = ensureAudioCtx();
+  const buf = decodedSfx[key];
+  if (ctx && buf) {
+    const src = ctx.createBufferSource();
+    const g = ctx.createGain();
+    src.buffer = buf;
+    g.gain.value = 0.85;
+    src.connect(g);
+    g.connect(ctx.destination);
+    if (key !== "coin") {
+      activeLongSource = src;
+      src.onended = () => { if (activeLongSource === src) activeLongSource = null; };
+    }
+    src.start(0);
+    return;
+  }
   const base = preloadedSfx[key];
+  if (!base) return;
   const player = (key === "coin") ? base.cloneNode() : base;
   player.volume = 0.85;
-  if (key !== "coin") {
-    try { player.currentTime = 0; } catch {}
-  }
+  if (key !== "coin") { try { player.currentTime = 0; } catch {} }
   player.play().catch(() => {
     if (key === "coin") {
       playTone(988, 70);
@@ -918,6 +963,32 @@ function updateLevelSegments(lvl, maxl, st) {
 }
 
 function handlePacket(p) {
+  // Audio + LED langsung dipicu di awal agar sinkron dengan buzzer board
+  if (p.ev === "SHOW") {
+    if (p.col >= 0 && p.col < 4) playTone(COLOR_FREQS[p.col], 150, "square", 0.06);
+    setPadsLit(p.col);
+  } else if (p.ev === "HIT_OK") {
+    playClip("coin");
+    setPadsLit(p.col, 200);
+  } else if (p.ev === "LVL_CLEAR") {
+    playClip("coin");
+    setPadsLit(99, 260);
+  } else if (p.ev === "START") {
+    stopLongSfx();
+    playTone(1318.5, 90, "square", 0.06);
+    setTimeout(() => playTone(2093.0, 140, "square", 0.06), 95);
+    setPadsLit(99, 260);
+  } else if (p.ev === "VICTORY") {
+    playClip("victory");
+    setPadsLit(99);
+  } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
+    playClip("lose");
+    setPadsLit(3);
+  } else {
+    if (p.ev === "MENU") stopLongSfx();
+    if (p.ev !== "TICK" || !padFlashTimer) setPadsLit(-1);
+  }
+
   rxCount++;
   document.getElementById("serRxCnt").textContent = `${rxCount} pkt`;
   document.getElementById("serLastEv").textContent = p.ev || "-";
@@ -946,44 +1017,17 @@ function handlePacket(p) {
   barRem.style.background = remPct < 30 ? "var(--red)" : (remPct < 60 ? "var(--yellow)" : "var(--blue)");
   document.getElementById("lblRem").textContent = p.st === "WAIT" ? `${(p.rem / 1000).toFixed(1)} detik` : "-";
 
-  if (p.ev === "SHOW") {
-    setPadsLit(p.col);
-    if (p.col >= 0 && p.col < 4) playTone(COLOR_FREQS[p.col], 150, "square", 0.06);
-  } else if (p.ev === "HIT_OK") {
-    setPadsLit(p.col, 200);
-  } else if (p.ev === "START" || p.ev === "LVL_CLEAR") {
-    setPadsLit(99, 260);
-  } else if (p.ev === "VICTORY") {
-    setPadsLit(99);
-  } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
-    setPadsLit(3);
-  } else if (p.ev !== "TICK" || !padFlashTimer) {
-    setPadsLit(-1);
-  }
-
-  if (p.ev === "MENU") {
-    stopLongSfx();
-  }
   if (p.ev === "START") {
-    stopLongSfx();
-    playTone(1318.5, 90, "square", 0.06);
-    setTimeout(() => playTone(2093.0, 140, "square", 0.06), 95);
     iterCount = 0;
     bestRt = null;
     document.getElementById("statBest").textContent = "- ms";
     document.getElementById("statCnt").textContent = "0 kali";
     logList.innerHTML = `<div class="empty-state">Permainan dimulai (${p.dname}). Catatan kecepatan muncul saat kamu menebak.</div>`;
   }
-  if (p.ev === "HIT_OK" || p.ev === "LVL_CLEAR") {
-    playClip("coin");
-    document.getElementById("lblLastRt").textContent = `Terakhir: ${p.rt} ms`;
-    appendLog(p.lvl, p.step, p.pat, p.col, true, p.rt);
-  } else if (p.ev === "VICTORY") {
-    playClip("victory");
+  if (p.ev === "HIT_OK" || p.ev === "LVL_CLEAR" || p.ev === "VICTORY") {
     document.getElementById("lblLastRt").textContent = `Terakhir: ${p.rt} ms`;
     appendLog(p.lvl, p.step, p.pat, p.col, true, p.rt);
   } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
-    playClip("lose");
     document.getElementById("lblLastRt").textContent = `Terakhir: ${p.rt} ms`;
     appendLog(p.lvl, Math.min(p.step + 1, p.pat), p.pat, p.col, false, p.rt);
   }

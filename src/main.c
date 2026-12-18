@@ -759,10 +759,10 @@ static void start_game_with_diff(Diff_t d, uint32_t ts) {
     sum_rt_ms = 0U; guess_cnt = 0U; rt_us = 0U; last_ok = -1; last_col = -1;
     game_start_ms = ms_tick; game_total_ms = 0U;
     set_u32(&led_timer, 0U); led_all();
-    sfx_play(sfx_start, 2U, 0U);
     set_u32(&st_timer, 550U);
     go_state(ST_WAIT_RAND);
     uart_emit("START", 0U);
+    sfx_play(sfx_start, 2U, 0U);
     lcd_vplay('>', 0U);
 }
 
@@ -778,10 +778,10 @@ static void fail_game(const char *ev_tag) {
     game_total_ms = (uint32_t)(ms_tick - game_start_ms);
     last_ok = 0;
     set_u32(&led_timer, 0U); led_red();
-    sfx_play(sfx_pacman_death, (uint8_t)(sizeof(sfx_pacman_death) / sizeof(sfx_pacman_death[0])), 0U);
     set_u32(&st_timer, 400U);          /* Cegah kepencet ganda saat baru kalah */
     go_state(ST_GAME_OVER);
     uart_emit(ev_tag, 0U);
+    sfx_play(sfx_pacman_death, (uint8_t)(sizeof(sfx_pacman_death) / sizeof(sfx_pacman_death[0])), 0U);
     lcd_vend('X', game_total_ms);
 }
 
@@ -844,9 +844,9 @@ int main(void) {
             if (sub_step == 0U) {
                 uint8_t c = pat_buf[play_i];
                 uint16_t on_ms = diff_on_ms[(uint8_t)diff];
-                led_set(c); buzzer_color(c, on_ms);
                 last_col = (int8_t)c;
                 uart_emit("SHOW", 0U);
+                led_set(c); buzzer_color(c, on_ms);
                 set_u32(&st_timer, on_ms); sub_step = 1U;
             } else if (sub_step == 1U && st_timer == 0U) {
                 led_off();
@@ -897,7 +897,6 @@ int main(void) {
             sum_rt_ms += rt_ms;
             guess_cnt++;
             in_i++;
-            sfx_play(sfx_coin, (uint8_t)(sizeof(sfx_coin) / sizeof(sfx_coin[0])), 0U);
 
             if (in_i < pat_len) {
                 set_u32(&in_timeout, TIMEOUT_MS);
@@ -905,22 +904,23 @@ int main(void) {
                 rt_start_us = TIM2->CNT;
                 go_state(ST_WAIT_IN);
                 uart_emit("HIT_OK", TIMEOUT_MS);
+                sfx_play(sfx_coin, (uint8_t)(sizeof(sfx_coin) / sizeof(sfx_coin[0])), 0U);
                 lcd_vplay('+', get_total_ms());
             } else if (level < MAX_LEVELS) {
                 score = level; if (score > hi_score) hi_score = score;
                 led_all(); set_u32(&led_timer, 280U);
-                sfx_play(sfx_lvl_ok, (uint8_t)(sizeof(sfx_lvl_ok) / sizeof(sfx_lvl_ok[0])), 0U);
                 set_u32(&st_timer, LEVEL_PAUSE_MS);
                 go_state(ST_LVL_UP);
                 uart_emit("LVL_CLEAR", 0U);
+                sfx_play(sfx_lvl_ok, (uint8_t)(sizeof(sfx_lvl_ok) / sizeof(sfx_lvl_ok[0])), 0U);
                 lcd_vplay('*', get_total_ms());
             } else {
                 game_total_ms = (uint32_t)(ms_tick - game_start_ms);
                 score = MAX_LEVELS; if (score > hi_score) hi_score = score;
-                sfx_play(sfx_victory, (uint8_t)(sizeof(sfx_victory) / sizeof(sfx_victory[0])), 1U);
                 set_u32(&st_timer, 400U);
                 go_state(ST_VICTORY);
                 uart_emit("VICTORY", 0U);
+                sfx_play(sfx_victory, (uint8_t)(sizeof(sfx_victory) / sizeof(sfx_victory[0])), 1U);
                 lcd_vend('*', game_total_ms);
             }
             break;
