@@ -10,9 +10,9 @@
 #define LED_SWAP_PA2_PA3    1U
 #endif
 
-/* 0 = Header LCD fisik berada di KIRI (diputar 90 deg CCW); 1 = Header di KANAN (CW) */
+/* 0 = Header LCD fisik berada di KIRI (90 deg CCW); 1 = Header di KANAN (90 deg CW) */
 #ifndef LCD_VERT_CW
-#define LCD_VERT_CW         0U
+#define LCD_VERT_CW         1U
 #endif
 
 #define I2C_TIMEOUT         1500U
