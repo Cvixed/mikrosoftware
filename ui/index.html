@@ -225,26 +225,77 @@
     height: 100%;
     min-height: 120px;
     border-radius: 16px;
-    padding: 20px 22px;
+    padding: 18px 20px;
     border: 2px solid transparent;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: stretch;
     text-align: left;
     position: relative;
-    transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.08s ease;
+    overflow: hidden;
+    transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.12s ease;
   }
 
+  .pad-head { z-index: 1; }
   .pad-name { font-size: 20px; font-weight: 700; }
   .pad-role { font-size: 13px; opacity: 0.9; margin-top: 2px; }
-  .pad-pin  { font-size: 12px; opacity: 0.78; font-weight: 500; }
+  .pad-foot {
+    z-index: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    opacity: 0.82;
+    font-weight: 500;
+  }
+  .pad-state { font-weight: 700; }
+
+  .pad-led {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 76px;
+    position: relative;
+  }
+  .pad-led svg {
+    width: 88px;
+    height: 88px;
+    overflow: visible;
+    transition: transform 0.12s ease, filter 0.12s ease;
+  }
+  .led-halo, .led-rays {
+    opacity: 0;
+    transform-origin: 50px 44px;
+    transform: scale(0.84);
+    transition: opacity 0.12s ease, transform 0.16s ease;
+  }
+  .led-dome { transition: fill 0.12s ease, stroke 0.12s ease; }
+  .led-core { opacity: 0.25; transition: opacity 0.12s ease; }
+
+  .pad.lit .led-halo,
+  .pad.lit .led-rays,
+  .pad:active .led-halo,
+  .pad:active .led-rays {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .pad.lit .led-core,
+  .pad:active .led-core {
+    opacity: 0.95;
+  }
+  .pad.lit .pad-led svg { transform: scale(1.06); }
 
   .pad[data-c="0"] {
     background: var(--blue-tint);
     border-color: #aac7f7;
     color: #0d3b7a;
     box-shadow: 0 6px 0 #aac7f7;
+    --led-off: #9ec0f7;
+    --led-on: #8dc1ff;
+    --led-rim: #1a5dc4;
+    --led-glow: rgba(255, 255, 255, 0.72);
   }
   .pad[data-c="0"].lit {
     background: var(--blue);
@@ -252,6 +303,7 @@
     color: #fff;
     box-shadow: 0 2px 0 var(--blue-dark);
     transform: translateY(4px);
+    --led-rim: #d7e7ff;
   }
 
   .pad[data-c="1"] {
@@ -259,6 +311,10 @@
     border-color: #9cd6ae;
     color: #0d4a22;
     box-shadow: 0 6px 0 #9cd6ae;
+    --led-off: #8ed3a4;
+    --led-on: #7ef7a5;
+    --led-rim: #167a37;
+    --led-glow: rgba(235, 255, 241, 0.78);
   }
   .pad[data-c="1"].lit {
     background: var(--green);
@@ -266,6 +322,7 @@
     color: #fff;
     box-shadow: 0 2px 0 var(--green-dark);
     transform: translateY(4px);
+    --led-rim: #dcffe6;
   }
 
   .pad[data-c="2"] {
@@ -273,6 +330,10 @@
     border-color: #f4cc66;
     color: #4a3100;
     box-shadow: 0 6px 0 #f4cc66;
+    --led-off: #f1cb69;
+    --led-on: #fff08a;
+    --led-rim: #b07800;
+    --led-glow: rgba(255, 250, 210, 0.9);
   }
   .pad[data-c="2"].lit {
     background: var(--yellow);
@@ -280,6 +341,7 @@
     color: #241700;
     box-shadow: 0 2px 0 var(--yellow-dark);
     transform: translateY(4px);
+    --led-rim: #664200;
   }
 
   .pad[data-c="3"] {
@@ -287,6 +349,10 @@
     border-color: #f2a8a3;
     color: #6b140e;
     box-shadow: 0 6px 0 #f2a8a3;
+    --led-off: #ef9d97;
+    --led-on: #ff9c94;
+    --led-rim: #b3251c;
+    --led-glow: rgba(255, 236, 234, 0.78);
   }
   .pad[data-c="3"].lit {
     background: var(--red);
@@ -294,6 +360,7 @@
     color: #fff;
     box-shadow: 0 2px 0 var(--red-dark);
     transform: translateY(4px);
+    --led-rim: #ffdada;
   }
 
   .timeout-strip {
@@ -492,35 +559,39 @@
 
       <div class="pad-grid" role="group" aria-label="Tombol warna sekaligus pemilih tingkat kesulitan">
         <button class="pad" data-c="0" onclick="sendCmd('1')">
-          <div>
+          <div class="pad-head">
             <div class="pad-name">Biru</div>
             <div class="pad-role">Easy (maks 3 warna, normal)</div>
           </div>
-          <div class="pad-pin">PB12 / PA1</div>
+          <div class="pad-led" aria-hidden="true"></div>
+          <div class="pad-foot"><span>PB12 / PA1</span><span class="pad-state">Mati</span></div>
         </button>
 
         <button class="pad" data-c="1" onclick="sendCmd('2')">
-          <div>
+          <div class="pad-head">
             <div class="pad-name">Hijau</div>
             <div class="pad-role">Normal (maks 4 warna, normal)</div>
           </div>
-          <div class="pad-pin">PB13 / PA3</div>
+          <div class="pad-led" aria-hidden="true"></div>
+          <div class="pad-foot"><span>PB13 / PA3</span><span class="pad-state">Mati</span></div>
         </button>
 
         <button class="pad" data-c="2" onclick="sendCmd('3')">
-          <div>
+          <div class="pad-head">
             <div class="pad-name">Kuning</div>
             <div class="pad-role">Hard (maks 6 warna, normal)</div>
           </div>
-          <div class="pad-pin">PB14 / PA2</div>
+          <div class="pad-led" aria-hidden="true"></div>
+          <div class="pad-foot"><span>PB14 / PA2</span><span class="pad-state">Mati</span></div>
         </button>
 
         <button class="pad" data-c="3" onclick="sendCmd('4')">
-          <div>
+          <div class="pad-head">
             <div class="pad-name">Merah</div>
             <div class="pad-role">Impossible (maks 6 warna, sangat cepat)</div>
           </div>
-          <div class="pad-pin">PB15 / PA4</div>
+          <div class="pad-led" aria-hidden="true"></div>
+          <div class="pad-foot"><span>PB15 / PA4</span><span class="pad-state">Mati</span></div>
         </button>
       </div>
 
@@ -588,7 +659,31 @@ const statusSpeed  = document.getElementById("statusSpeed");
 const logList      = document.getElementById("logList");
 
 let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0;
-let soundEnabled = true, audioCtx = null;
+let soundEnabled = true, audioCtx = null, padFlashTimer = null;
+
+function createLedSvg() {
+  return `<svg viewBox="0 0 100 100">
+    <circle class="led-halo" cx="50" cy="44" r="38" fill="var(--led-glow)"/>
+    <g class="led-rays" stroke="var(--led-rim)" stroke-width="3.2" stroke-linecap="round">
+      <line x1="50" y1="4" x2="50" y2="12"/>
+      <line x1="22" y1="15" x2="28" y2="21"/>
+      <line x1="78" y1="15" x2="72" y2="21"/>
+      <line x1="12" y1="42" x2="20" y2="42"/>
+      <line x1="88" y1="42" x2="80" y2="42"/>
+    </g>
+    <rect x="40" y="64" width="4.5" height="24" rx="2" fill="currentColor" opacity="0.55"/>
+    <rect x="55.5" y="64" width="4.5" height="28" rx="2" fill="currentColor" opacity="0.55"/>
+    <path class="led-dome" d="M32 58 L32 42 A18 18 0 0 1 68 42 L68 58 Z"
+      fill="var(--led-off)" stroke="var(--led-rim)" stroke-width="2.5"/>
+    <rect x="27" y="58" width="46" height="8" rx="3" fill="var(--led-off)" stroke="var(--led-rim)" stroke-width="2.4"/>
+    <path d="M44 58 L44 43 L48 39 L48 58 M56 58 L56 41 L52 39 L52 58"
+      fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.45"/>
+    <ellipse class="led-core" cx="50" cy="40" rx="11" ry="13" fill="var(--led-on)"/>
+    <path d="M38 38 A12 12 0 0 1 48 28" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+  </svg>`;
+}
+
+document.querySelectorAll(".pad-led").forEach(el => { el.innerHTML = createLedSvg(); });
 
 const SFX_URLS = {
   coin: "sounds/mario_coin.mp3",
@@ -673,11 +768,18 @@ function fmtClock(ms) {
   return `${mm}:${ss}`;
 }
 
-function setPadsLit(col) {
+function setPadsLit(col, holdMs = 0) {
+  if (padFlashTimer) { clearTimeout(padFlashTimer); padFlashTimer = null; }
   document.querySelectorAll(".pad").forEach(el => {
     const idx = Number(el.dataset.c);
-    el.classList.toggle("lit", col === idx || col === 99);
+    const on = col === idx || col === 99;
+    el.classList.toggle("lit", on);
+    const st = el.querySelector(".pad-state");
+    if (st) st.textContent = on ? "Menyala" : "Mati";
   });
+  if (holdMs > 0) {
+    padFlashTimer = setTimeout(() => setPadsLit(-1, 0), holdMs);
+  }
 }
 
 function appendLog(lvl, step, pat, col, ok, rtMs) {
@@ -731,12 +833,14 @@ function handlePacket(p) {
     setPadsLit(p.col);
     if (p.col >= 0 && p.col < 4) playTone(COLOR_FREQS[p.col], 150, "square", 0.06);
   } else if (p.ev === "HIT_OK") {
-    setPadsLit(p.col);
+    setPadsLit(p.col, 200);
+  } else if (p.ev === "START" || p.ev === "LVL_CLEAR") {
+    setPadsLit(99, 260);
   } else if (p.ev === "VICTORY") {
     setPadsLit(99);
   } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
     setPadsLit(3);
-  } else {
+  } else if (p.ev !== "TICK" || !padFlashTimer) {
     setPadsLit(-1);
   }
 
