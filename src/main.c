@@ -62,13 +62,17 @@ static const SfxStep_t sfx_victory[] = {
     { 159U, 55U  }, { 189U, 55U  }, { 159U, 55U }, { 238U, 280U }
 };
 
-/* Lego Yoda Death Scream (from clip_0): 812->975Hz peak + raspy 900/862Hz vibrato (~1.05s) */
-static const SfxStep_t sfx_yoda[] = {
-    { 615U, 25U }, { 554U, 25U }, { 532U, 30U }, { 512U, 70U },
-    { 205U, 20U }, { 525U, 60U }, { 554U, 80U }, { 262U, 20U },
-    { 554U, 90U }, { 547U, 75U }, { 539U, 75U }, { 493U, 30U },
-    { 554U, 90U }, { 561U, 70U }, { 579U, 85U }, { 554U, 75U },
-    { 579U, 130U }
+/* Pac-Man Death Sound: 6 turun-naik wobbly cycles (~1.63s) + 2 rising bweep tails (~1.95s total) */
+static const SfxStep_t sfx_pacman_death[] = {
+    { 508U, 33U }, { 475U, 33U }, { 449U, 33U }, { 428U, 33U }, { 449U, 33U }, { 475U, 33U }, { 507U, 33U }, { 539U, 33U },
+    { 507U, 33U }, { 475U, 33U }, { 449U, 33U }, { 475U, 33U }, { 507U, 33U }, { 539U, 33U }, { 570U, 33U }, { 540U, 33U },
+    { 507U, 33U }, { 475U, 33U }, { 507U, 33U }, { 539U, 33U }, { 570U, 33U }, { 602U, 33U }, { 570U, 33U }, { 540U, 33U },
+    { 508U, 33U }, { 540U, 33U }, { 570U, 33U }, { 603U, 33U }, { 640U, 33U }, { 603U, 33U }, { 571U, 33U }, { 509U, 33U },
+    { 571U, 33U }, { 603U, 33U }, { 639U, 33U }, { 679U, 33U }, { 639U, 33U }, { 603U, 33U }, { 571U, 33U }, { 603U, 33U },
+    { 638U, 33U }, { 679U, 33U }, { 719U, 33U }, { 679U, 33U }, { 638U, 33U }, { 571U, 33U }, { 638U, 33U }, { 679U, 33U }, { 719U, 33U },
+    { 1914U, 18U }, { 1514U, 18U }, { 1204U, 18U }, { 955U, 18U }, { 758U, 18U }, { 601U, 18U }, { 477U, 18U }, { 379U, 26U },
+    { 0U, 18U },
+    { 1914U, 18U }, { 1514U, 18U }, { 1204U, 18U }, { 955U, 18U }, { 758U, 18U }, { 601U, 18U }, { 477U, 18U }, { 379U, 26U }
 };
 
 static const SfxStep_t sfx_lvl_ok[] = {
@@ -732,7 +736,7 @@ static void fail_game(const char *ev_tag) {
     game_total_ms = (uint32_t)(ms_tick - game_start_ms);
     last_ok = 0;
     set_u32(&led_timer, 0U); led_red();
-    sfx_play(sfx_yoda, (uint8_t)(sizeof(sfx_yoda) / sizeof(sfx_yoda[0])), 0U);
+    sfx_play(sfx_pacman_death, (uint8_t)(sizeof(sfx_pacman_death) / sizeof(sfx_pacman_death[0])), 0U);
     lcd_vend('X', game_total_ms);
     set_u32(&st_timer, 400U);          /* Cegah kepencet ganda saat baru kalah */
     go_state(ST_GAME_OVER);
