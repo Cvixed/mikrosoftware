@@ -98,8 +98,7 @@ static const VGlyph_t vfont[] = {
     { '+', { 0x02, 0x01, 0x02, 0x04, 0x08 } }, /* Benar / Centang */
     { 'X', { 0x11, 0x0A, 0x04, 0x0A, 0x11 } }, /* Salah / Kalah */
     { '*', { 0x04, 0x15, 0x0E, 0x15, 0x04 } }, /* Menang / Victory */
-    { '#', { 0x1F, 0x1F, 0x1F, 0x1F, 0x1F } }, /* Bar penuh */
-    { '-', { 0x00, 0x04, 0x04, 0x04, 0x00 } }  /* Bar kosong */
+    { 's', { 0x1C, 0x15, 0x15, 0x15, 0x07 } }  /* Detik (seconds) */
 };
 
 #if LED_SWAP_PA2_PA3
@@ -459,7 +458,13 @@ static void lcd_vflush(void) {
         for (uint8_t vc = 0U; vc < 2U; vc++) {
             char ch = vfb[vr][vc];
             uint8_t code = (uint8_t)' ';
-            if (ch != ' ') {
+            if (ch == '#') {
+                code = 0xFFU;           /* Solid block CGROM (0 CGRAM slot) */
+            } else if (ch == '-') {
+                code = 0x7CU;           /* Horizontal divider CGROM ('|' rotated 90 deg) */
+            } else if (ch == '.') {
+                code = 0x3AU;           /* Horizontal dots CGROM (':' rotated 90 deg) */
+            } else if (ch != ' ') {
                 uint8_t found = 0xFFU;
                 for (uint8_t s = 0U; s < n_used; s++) {
                     if (used[s] == ch) { found = s; break; }
@@ -492,38 +497,63 @@ static void lcd_vflush(void) {
 }
 
 static void lcd_vmenu(uint8_t hl_idx) {
-    static const char rows[4][2] = { {'B','E'}, {'H','N'}, {'K','H'}, {'M','I'} };
+    static const char dchar[4] = { 'E', 'N', 'H', 'I' };
+    static const char dmax[4]  = { '3', '4', '6', '6' };
     vfb_clear();
+    vfb[0][0] = '#'; vfb[0][1] = '#';
     for (uint8_t i = 0U; i < 4U; i++) {
-        uint8_t base = (uint8_t)(i * 3U + 1U);
-        if (i == hl_idx) vfb[base][0] = 'v';
-        vfb[base + 1U][0] = rows[i][0];
-        vfb[base + 1U][1] = rows[i][1];
+        uint8_t r = (uint8_t)(i * 3U + 1U);
+        vfb[r][0]      = (i == hl_idx) ? '>' : '.';
+        vfb[r][1]      = dchar[i];
+        vfb[r + 1U][0] = (i == hl_idx) ? '#' : '.';
+        vfb[r + 1U][1] = dmax[i];
+        vfb[r + 2U][0] = '-';
+        vfb[r + 2U][1] = '-';
     }
+    vfb[13][0] = '>'; vfb[13][1] = '>';
+    vfb[14][0] = dchar[hl_idx]; vfb[14][1] = dmax[hl_idx];
+    vfb[15][0] = '#'; vfb[15][1] = '#';
     lcd_vflush();
 }
 
 static void lcd_vplay(char icon, uint32_t rt_ms) {
     static const char dc[4] = { 'E', 'N', 'H', 'I' };
     vfb_clear();
-    vfb[0][0] = dc[(uint8_t)diff];
-    vfb[0][1] = (char)('0' + level);
-    vfb[1][0] = icon;
-    vfb[1][1] = icon;
-    /* Bar vertikal: Kolom Kiri = Level (1..5), Kolom Kanan = Kombinasi (1..6) */
+    vfb[0][0] = '#'; vfb[0][1] = '#';
+    vfb[1][0] = dc[(uint8_t)diff];
+    vfb[1][1] = (char)('0' + level);
+    vfb[2][0] = icon;
+    vfb[2][1] = icon;
+    vfb[3][0] = '-'; vfb[3][1] = '-';
+
+    /* Bar vertikal penuh tengah layar (rows 4..9): Kiri=Level(1..5), Kanan=Kombinasi */
     for (uint8_t i = 0U; i < MAX_LEVELS; i++) {
-        vfb[7U - i][0] = (i < level) ? '#' : '-';
+        vfb[8U - i][0] = (i < level) ? '#' : '.';
     }
-    for (uint8_t i = 0U; i < pat_len; i++) {
-        vfb[8U - i][1] = (i < in_i) ? '#' : '-';
+    vfb[9][0] = '-';
+    for (uint8_t i = 0U; i < 6U; i++) {
+        if (i < pat_len) vfb[9U - i][1] = (i < in_i) ? '#' : '.';
+        else             vfb[9U - i][1] = '-';
     }
-    /* Kecepatan tebak ms di baris bawah (<=3 digit unik agar muat 8 slot CGRAM) */
+    vfb[10][0] = '-'; vfb[10][1] = '-';
+
     if (rt_ms > 0U) {
         if (rt_ms > 999U) rt_ms = 999U;
-        if (rt_ms >= 100U) vfb[11][0] = (char)('0' + (rt_ms / 100U));
-        if (rt_ms >= 10U)  vfb[11][1] = (char)('0' + ((rt_ms / 10U) % 10U));
+        vfb[11][0] = (rt_ms >= 100U) ? (char)('0' + (rt_ms / 100U)) : '.';
+        vfb[11][1] = (rt_ms >= 10U)  ? (char)('0' + ((rt_ms / 10U) % 10U)) : '.';
         vfb[12][0] = (char)('0' + (rt_ms % 10U));
+        vfb[12][1] = 'M';
+        vfb[13][0] = '-'; vfb[13][1] = '-';
+        vfb[14][0] = icon; vfb[14][1] = icon;
+    } else {
+        vfb[11][0] = (char)('0' + in_i);
+        vfb[11][1] = (char)('0' + pat_len);
+        vfb[12][0] = '.'; vfb[12][1] = '.';
+        vfb[13][0] = (char)('0' + level);
+        vfb[13][1] = '5';
+        vfb[14][0] = '-'; vfb[14][1] = '-';
     }
+    vfb[15][0] = '#'; vfb[15][1] = '#';
     lcd_vflush();
 }
 
@@ -531,19 +561,30 @@ static void lcd_vend(char icon, uint32_t tot_ms) {
     static const char dc[4] = { 'E', 'N', 'H', 'I' };
     uint32_t s = (tot_ms + 500U) / 1000U;
     if (s > 999U) s = 999U;
+    uint8_t done = (icon == '*') ? MAX_LEVELS : (uint8_t)(level - 1U);
+
     vfb_clear();
-    vfb[0][0] = icon; vfb[0][1] = icon;
+    vfb[0][0] = '#'; vfb[0][1] = '#';
+    vfb[1][0] = icon; vfb[1][1] = icon;
     vfb[2][0] = dc[(uint8_t)diff];
     vfb[2][1] = (char)('0' + level);
+    vfb[3][0] = '-'; vfb[3][1] = '-';
+
     for (uint8_t i = 0U; i < MAX_LEVELS; i++) {
-        uint8_t done = (icon == '*') ? MAX_LEVELS : (uint8_t)(level - 1U);
-        vfb[8U - i][0] = (i < done) ? '#' : '-';
-        vfb[8U - i][1] = (i < done) ? '#' : '-';
+        vfb[8U - i][0] = (i < done) ? '#' : '.';
+        vfb[8U - i][1] = (i < done) ? '#' : '.';
     }
-    /* Total timer bermain (detik bulat di baris bawah) */
-    if (s >= 100U) vfb[11][0] = (char)('0' + (s / 100U));
-    if (s >= 10U)  vfb[11][1] = (char)('0' + ((s / 10U) % 10U));
+    vfb[9][0] = '-';
+    vfb[9][1] = '-';
+    vfb[10][0] = '-'; vfb[10][1] = '-';
+
+    vfb[11][0] = (s >= 100U) ? (char)('0' + (s / 100U)) : '.';
+    vfb[11][1] = (s >= 10U)  ? (char)('0' + ((s / 10U) % 10U)) : '.';
     vfb[12][0] = (char)('0' + (s % 10U));
+    vfb[12][1] = 's';
+    vfb[13][0] = '-'; vfb[13][1] = '-';
+    vfb[14][0] = icon; vfb[14][1] = icon;
+    vfb[15][0] = '#'; vfb[15][1] = '#';
     lcd_vflush();
 }
 
@@ -652,7 +693,7 @@ static uint8_t pop_btn(uint8_t *id, uint32_t *ts) {
     if (!ok && (USART1->SR & USART_SR_RXNE) != 0U) {
         char ch = (char)USART1->DR;
         if (ch >= '1' && ch <= '4') { *id = (uint8_t)(ch - '1'); *ts = TIM2->CNT; return 1U; }
-        if (ch == 'r' || ch == 'R' || ch == 's' || ch == 'S') { *id = BTN_START_ID; *ts = TIM2->CNT; return 1U; }
+        if (ch == 'r' || ch == 'R') { *id = BTN_START_ID; *ts = TIM2->CNT; return 1U; }
     }
     return ok;
 }
@@ -714,8 +755,9 @@ int main(void) {
                 set_u32(&st_timer, 0U);
                 uart_emit("MENU", 0U);
             } else if (pop_btn(&ev, &ts)) {
+                /* PB10 hanya Reset; mulai game wajib pilih salah satu tombol difficulty */
                 if (ev < 4U) start_game_with_diff((Diff_t)ev, ts);
-                else         start_game_with_diff(diff, ts);
+                else         reset_to_idle();
             } else if (st_timer == 0U) {
                 uint8_t idx = (uint8_t)(sub_step & 3U);
                 led_set(idx);
