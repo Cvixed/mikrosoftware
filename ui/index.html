@@ -48,19 +48,19 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 12px 16px;
+    padding: 16px 20px;
   }
 
   .console {
-    width: 100%;
-    max-width: 1060px;
+    width: min(90vw, 1480px);
+    height: min(88dvh, 880px);
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 18px;
-    padding: 14px 18px 16px;
+    border-radius: 20px;
+    padding: 18px 22px 20px;
     display: grid;
-    grid-template-rows: auto auto;
-    gap: 12px;
+    grid-template-rows: auto 1fr;
+    gap: 14px;
   }
 
   /* Top header strip */
@@ -158,12 +158,13 @@
   }
   .btn-uart.connected:hover { background: var(--green-dark); border-color: var(--green-dark); }
 
-  /* Widescreen 2-column compact workspace */
+  /* Widescreen 2-column 85-90% viewport workspace */
   .workspace {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 14px;
+    gap: 16px;
     align-items: stretch;
+    min-height: 0;
   }
 
   /* Left Stage: Status Hero + 4 Tactile Arcade Pads */
@@ -227,7 +228,7 @@
 
   .pad {
     height: 100%;
-    min-height: 158px;
+    min-height: 120px;
     border-radius: 14px;
     padding: 12px 14px;
     border: 2px solid transparent;
@@ -260,13 +261,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 92px;
+    min-height: 0;
     position: relative;
     padding: 2px 0;
   }
   .pad-led svg {
-    width: 104px;
-    height: 104px;
+    width: clamp(104px, 15vh, 160px);
+    height: clamp(104px, 15vh, 160px);
+    max-width: 100%;
+    max-height: 100%;
     overflow: visible;
     transition: transform 0.12s ease, filter 0.12s ease;
   }
@@ -483,21 +486,24 @@
   .rt-chip strong { font-size: 14px; font-weight: 700; }
 
   .log-wrap {
+    flex: 1.15;
     display: flex;
     flex-direction: column;
+    min-height: 0;
   }
 
   .log-list {
-    height: 114px;
+    flex: 1;
+    min-height: 90px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     padding-right: 2px;
   }
 
   .serial-box {
-    flex: 1;
+    flex: 0.85;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -534,7 +540,6 @@
   .serial-stream {
     flex: 1;
     min-height: 76px;
-    max-height: 96px;
     overflow-y: auto;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -579,6 +584,7 @@
   }
 
   @media (max-width: 860px) {
+    .console { width: 100%; height: auto; }
     .workspace { grid-template-columns: 1fr; }
     .diff-pills { grid-template-columns: repeat(2, 1fr); }
   }
