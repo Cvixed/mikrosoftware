@@ -35,27 +35,27 @@
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
+  html, body {
+    width: 100%;
+    height: 100%;
+  }
+
   body {
     font-family: 'Google Sans', system-ui, -apple-system, sans-serif;
-    background: var(--bg);
+    background: var(--surface);
     color: var(--ink);
-    min-height: 100vh;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    padding: 20px 24px;
+    min-height: 100dvh;
+    overflow: hidden;
   }
 
   .console {
     width: 100%;
-    max-width: 1220px;
+    height: 100dvh;
     background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 22px;
-    padding: 22px 26px;
+    padding: 16px 22px 20px;
     display: grid;
     grid-template-rows: auto 1fr;
-    gap: 20px;
+    gap: 16px;
   }
 
   /* Top header strip */
@@ -153,24 +153,25 @@
   }
   .btn-uart.connected:hover { background: var(--green-dark); border-color: var(--green-dark); }
 
-  /* Widescreen 2-column workspace */
+  /* Widescreen 2-column full-height workspace */
   .workspace {
     display: grid;
-    grid-template-columns: 1.08fr 0.92fr;
-    gap: 24px;
+    grid-template-columns: 1.12fr 0.88fr;
+    gap: 18px;
     align-items: stretch;
+    min-height: 0;
   }
 
   /* Left Stage: Status Hero + 4 Tactile Arcade Pads */
   .stage {
     background: var(--recessed);
     border: 1px solid var(--line);
-    border-radius: 18px;
-    padding: 22px;
+    border-radius: 16px;
+    padding: 18px;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    gap: 18px;
+    gap: 16px;
+    min-height: 0;
   }
 
   .status-banner {
@@ -214,14 +215,17 @@
   .pad-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 16px;
+    grid-template-rows: 1fr 1fr;
+    gap: 14px;
     flex: 1;
+    min-height: 0;
   }
 
   .pad {
-    min-height: 132px;
+    height: 100%;
+    min-height: 120px;
     border-radius: 16px;
-    padding: 18px;
+    padding: 20px 22px;
     border: 2px solid transparent;
     display: flex;
     flex-direction: column;
@@ -323,6 +327,7 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+    min-height: 0;
   }
 
   .section-box {
@@ -393,16 +398,17 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 220px;
+    min-height: 0;
   }
 
   .log-list {
     flex: 1;
-    max-height: 270px;
+    min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    padding-right: 2px;
   }
 
   .log-row {
@@ -429,11 +435,16 @@
     color: var(--muted);
     font-size: 13px;
     padding: 18px 8px;
+    margin: auto;
     text-align: center;
   }
 
   @media (max-width: 920px) {
+    body { overflow: auto; }
+    .console { height: auto; min-height: 100dvh; }
     .workspace { grid-template-columns: 1fr; }
+    .pad-grid { grid-template-rows: auto auto; }
+    .log-wrap { min-height: 260px; }
     .diff-pills { grid-template-columns: repeat(2, 1fr); }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -462,6 +473,7 @@
         <div class="clock-item"><small>Level</small><strong id="valLvl">L1 / 5</strong></div>
         <div class="clock-item"><small>Total waktu</small><strong id="valTot">00:00</strong></div>
       </div>
+      <button id="btnSound" title="Aktifkan atau bisukan suara di website">Suara: Aktif</button>
       <button id="btnConnect" class="btn-uart">Hubungkan UART</button>
       <button id="btnReset" title="Reset kembali ke menu kesulitan">Reset</button>
     </div>
@@ -564,7 +576,9 @@
 <script>
 const COLOR_NAMES = ["Biru", "Hijau", "Kuning", "Merah"];
 const COLOR_VARS  = ["var(--blue)", "var(--green)", "var(--yellow)", "var(--red)"];
+const COLOR_FREQS = [1046.5, 1318.5, 1568.0, 1975.5];
 
+const btnSound     = document.getElementById("btnSound");
 const btnConnect   = document.getElementById("btnConnect");
 const uartState    = document.getElementById("uartState");
 const statusBanner = document.getElementById("statusBanner");
@@ -574,6 +588,83 @@ const statusSpeed  = document.getElementById("statusSpeed");
 const logList      = document.getElementById("logList");
 
 let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0;
+let soundEnabled = true, audioCtx = null;
+
+const SFX_URLS = {
+  coin: "sounds/mario_coin.mp3",
+  victory: "sounds/happy_wheels_victory.mp3",
+  lose: "sounds/pacman_death.mp3"
+};
+const preloadedSfx = Object.fromEntries(
+  Object.entries(SFX_URLS).map(([k, url]) => {
+    const a = new Audio(url);
+    a.preload = "auto";
+    a.volume = 0.85;
+    return [k, a];
+  })
+);
+
+function ensureAudioCtx() {
+  if (!soundEnabled) return null;
+  if (!audioCtx && ("AudioContext" in window || "webkitAudioContext" in window)) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new Ctx();
+  }
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function playTone(freq, ms, type = "square", gainPeak = 0.08) {
+  const ctx = ensureAudioCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + ms / 1000);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + ms / 1000 + 0.02);
+}
+
+function stopLongSfx() {
+  for (const k of ["victory", "lose"]) {
+    const a = preloadedSfx[k];
+    if (a) { try { a.pause(); a.currentTime = 0; } catch {} }
+  }
+}
+
+function playClip(key) {
+  if (!soundEnabled || !preloadedSfx[key]) return;
+  if (key !== "coin") stopLongSfx();
+  const base = preloadedSfx[key];
+  const player = (key === "coin") ? base.cloneNode() : base;
+  player.volume = 0.85;
+  if (key !== "coin") {
+    try { player.currentTime = 0; } catch {}
+  }
+  player.play().catch(() => {
+    if (key === "coin") {
+      playTone(988, 70);
+      setTimeout(() => playTone(1319, 260), 75);
+    }
+  });
+}
+
+btnSound.addEventListener("click", () => {
+  soundEnabled = !soundEnabled;
+  btnSound.textContent = soundEnabled ? "Suara: Aktif" : "Suara: Bisu";
+  if (!soundEnabled) stopLongSfx();
+  else ensureAudioCtx();
+});
+
+document.addEventListener("pointerdown", () => ensureAudioCtx(), { passive: true });
 
 function fmtClock(ms) {
   const s = Math.floor(ms / 1000);
@@ -636,19 +727,39 @@ function handlePacket(p) {
   barRem.style.background = remPct < 30 ? "var(--red)" : (remPct < 60 ? "var(--yellow)" : "var(--blue)");
   document.getElementById("lblRem").textContent = p.st === "WAIT" ? `${(p.rem / 1000).toFixed(1)} detik` : "-";
 
-  if (p.ev === "SHOW" || p.ev === "HIT_OK") setPadsLit(p.col);
-  else if (p.ev === "VICTORY") setPadsLit(99);
-  else if (p.ev === "WRONG" || p.ev === "TIMEOUT") setPadsLit(3);
-  else setPadsLit(-1);
+  if (p.ev === "SHOW") {
+    setPadsLit(p.col);
+    if (p.col >= 0 && p.col < 4) playTone(COLOR_FREQS[p.col], 150, "square", 0.06);
+  } else if (p.ev === "HIT_OK") {
+    setPadsLit(p.col);
+  } else if (p.ev === "VICTORY") {
+    setPadsLit(99);
+  } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
+    setPadsLit(3);
+  } else {
+    setPadsLit(-1);
+  }
 
+  if (p.ev === "MENU") {
+    stopLongSfx();
+  }
   if (p.ev === "START") {
+    stopLongSfx();
+    playTone(1318.5, 90, "square", 0.06);
+    setTimeout(() => playTone(2093.0, 140, "square", 0.06), 95);
     iterCount = 0;
     logList.innerHTML = `<div class="empty-state">Permainan dimulai pada mode ${p.dname}. Catatan kecepatan muncul saat kamu menebak.</div>`;
   }
-  if (p.ev === "HIT_OK" || p.ev === "LVL_CLEAR" || p.ev === "VICTORY") {
+  if (p.ev === "HIT_OK" || p.ev === "LVL_CLEAR") {
+    playClip("coin");
+    document.getElementById("lblLastRt").textContent = `Terakhir: ${p.rt} ms`;
+    appendLog(p.lvl, p.step, p.pat, p.col, true, p.rt);
+  } else if (p.ev === "VICTORY") {
+    playClip("victory");
     document.getElementById("lblLastRt").textContent = `Terakhir: ${p.rt} ms`;
     appendLog(p.lvl, p.step, p.pat, p.col, true, p.rt);
   } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
+    playClip("lose");
     document.getElementById("lblLastRt").textContent = `Terakhir: ${p.rt} ms`;
     appendLog(p.lvl, Math.min(p.step + 1, p.pat), p.pat, p.col, false, p.rt);
   }
@@ -727,7 +838,9 @@ btnConnect.addEventListener("click", async () => {
       }
     }
   } catch (err) {
-    uartState.textContent = "Gagal terhubung: " + err.message;
+    uartState.textContent = err.name === "NotFoundError"
+      ? "STM32F411 UART 115200 bps · Pemilihan port dibatalkan"
+      : "Gagal terhubung: " + err.message;
   }
 });
 </script>
