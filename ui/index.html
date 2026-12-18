@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STM32F411 Color Memory — Vertical LCD UI</title>
+<style>
+  :root {
+    --bg: #070b12;
+    --panel: #0e1624;
+    --panel2: #131e30;
+    --border: #22324d;
+    --text: #e6f0ff;
+    --muted: #7f93b3;
+    --blue: #2f8cff;
+    --green: #22d67a;
+    --yellow: #ffd233;
+    --red: #ff4757;
+    --cyan: #00e5ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at top, #121d33 0%, #05080e 70%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 14px;
+  }
+  /* Vertical Portrait LCD Bezel */
+  .lcd-frame {
+    width: 440px;
+    max-width: 100%;
+    min-height: 820px;
+    background: linear-gradient(180deg, #0c1320 0%, #090f19 100%);
+    border: 2px solid #2b3f63;
+    border-radius: 24px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75), inset 0 0 24px rgba(0, 229, 255, 0.06);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand h1 { font-size: 15px; letter-spacing: 1px; color: var(--cyan); font-weight: 800; }
+  .brand p  { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .controls { display: flex; gap: 6px; align-items: center; }
+  button {
+    border: 1px solid var(--border);
+    background: var(--panel2);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 7px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform .1s, background .15s, border-color .15s;
+  }
+  button:hover { background: #1a2a44; border-color: #3d5d8f; }
+  button:active { transform: scale(0.97); }
+  .btn-primary { background: #12487a; border-color: #2f8cff; }
+  .btn-primary.connected { background: #11583a; border-color: #22d67a; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 12px 14px;
+  }
+  .card-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  /* Status Banner */
+  .banner {
+    text-align: center;
+    padding: 14px 12px;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, #132036, #0d1626);
+    transition: all .2s ease;
+  }
+  .banner.ok   { border-color: var(--green); background: linear-gradient(180deg, rgba(34,214,122,.22), rgba(14,22,36,.95)); }
+  .banner.err  { border-color: var(--red);   background: linear-gradient(180deg, rgba(255,71,87,.26),  rgba(14,22,36,.95)); }
+  .banner.win  { border-color: var(--yellow);background: linear-gradient(180deg, rgba(255,210,51,.25), rgba(14,22,36,.95)); }
+  .banner-main { font-size: 22px; font-weight: 900; letter-spacing: 1px; }
+  .banner-sub  { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  /* Metrics Grid */
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .metric-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 8px;
+    text-align: center;
+  }
+  .metric-lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+  .metric-val { font-size: 18px; font-weight: 800; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+  /* Difficulty Grid */
+  .diff-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .diff-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 9px 11px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #0b111c;
+    text-align: left;
+  }
+  .diff-btn strong { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .diff-btn span   { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .diff-btn.active { background: #17253d; box-shadow: 0 0 14px rgba(255,255,255,.08); }
+  .diff-btn[data-d="0"].active { border-color: var(--blue); }
+  .diff-btn[data-d="1"].active { border-color: var(--green); }
+  .diff-btn[data-d="2"].active { border-color: var(--yellow); }
+  .diff-btn[data-d="3"].active { border-color: var(--red); }
+
+  /* Progress Bars */
+  .bar-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .bar-row-lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .track {
+    height: 14px;
+    background: #080d16;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    width: 0%;
+    transition: width .12s linear;
+    border-radius: 999px;
+  }
+  .fill-lvl  { background: linear-gradient(90deg, #2f8cff, #00e5ff); }
+  .fill-step { background: linear-gradient(90deg, #22d67a, #7bed9f); }
+  .fill-rem  { background: linear-gradient(90deg, #ff4757, #ffd233); }
+
+  /* 4 LED Pads */
+  .leds {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .led-pad {
+    height: 60px;
+    border-radius: 14px;
+    border: 2px solid #22304a;
+    background: #0b111c;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    transition: all .08s ease;
+  }
+  .led-pad[data-c="0"].on { background: var(--blue);   border-color: #93c5fd; color: #fff; box-shadow: 0 0 22px var(--blue); }
+  .led-pad[data-c="1"].on { background: var(--green);  border-color: #86efac; color: #052e16; box-shadow: 0 0 22px var(--green); }
+  .led-pad[data-c="2"].on { background: var(--yellow); border-color: #fef08a; color: #422006; box-shadow: 0 0 22px var(--yellow); }
+  .led-pad[data-c="3"].on { background: var(--red);    border-color: #fca5a5; color: #fff; box-shadow: 0 0 22px var(--red); }
+
+  /* Iteration Speed Log */
+  .log-box {
+    flex: 1;
+    min-height: 155px;
+    max-height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .log-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: #0a101b;
+    border: 1px solid #1a2840;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .log-item.ok  { border-left: 4px solid var(--green); }
+  .log-item.err { border-left: 4px solid var(--red); }
+  .pill {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+  }
+  .pill.ok  { background: rgba(34,214,122,.16); color: var(--green); }
+  .pill.err { background: rgba(255,71,87,.2);  color: var(--red); }
+
+  .footer-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .uart-badge { font-size: 11px; color: var(--muted); font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+<div class="lcd-frame">
+  <div class="topbar">
+    <div class="brand">
+      <h1>COLOR MEMORY LCD</h1>
+      <p>STM32F411CEUx • UART 115200 • Portrait HUD</p>
+    </div>
+    <div class="controls">
+      <button id="btnConnect" class="btn-primary">Connect UART</button>
+      <button id="btnReset" title="Kirim 'r' ke STM32">Menu (R)</button>
+    </div>
+  </div>
+
+  <div id="banner" class="banner">
+    <div id="bannerMain" class="banner-main">PILIH DIFFICULTY</div>
+    <div id="bannerSub" class="banner-sub">Tekan tombol warna di board atau klik difficulty</div>
+  </div>
+
+  <div class="metrics">
+    <div class="metric-box">
+      <div class="metric-lbl">Level</div>
+      <div id="valLvl" class="metric-val" style="color:var(--cyan)">1 / 5</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-lbl">Speed Akhir</div>
+      <div id="valRt" class="metric-val">- ms</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-lbl">Total Timer</div>
+      <div id="valTot" class="metric-val" style="color:var(--yellow)">0.0 s</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>Difficulty Selection</span>
+      <span id="lblDiff" style="color:var(--cyan); font-weight:700">EASY</span>
+    </div>
+    <div class="diff-grid">
+      <button class="diff-btn active" data-d="0" onclick="sendCmd('1')">
+        <strong><i class="dot" style="background:var(--blue)"></i>BIRU = EASY</strong>
+        <span>Max 3 warna • Normal</span>
+      </button>
+      <button class="diff-btn" data-d="1" onclick="sendCmd('2')">
+        <strong><i class="dot" style="background:var(--green)"></i>HIJAU = NORMAL</strong>
+        <span>Max 4 warna • Normal</span>
+      </button>
+      <button class="diff-btn" data-d="2" onclick="sendCmd('3')">
+        <strong><i class="dot" style="background:var(--yellow)"></i>KUNING = HARD</strong>
+        <span>Max 6 warna • Normal</span>
+      </button>
+      <button class="diff-btn" data-d="3" onclick="sendCmd('4')">
+        <strong><i class="dot" style="background:var(--red)"></i>MERAH = IMPOSSIBLE</strong>
+        <span>Max 6 warna • Ultra Cepat</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="card bar-wrap">
+    <div>
+      <div class="bar-row-lbl"><span>Progress Level (Target 5)</span><span id="lblLvlPct">0%</span></div>
+      <div class="track"><div id="barLvl" class="fill fill-lvl"></div></div>
+    </div>
+    <div>
+      <div class="bar-row-lbl"><span>Progress Tebakan Kombinasi</span><span id="lblStep">0 / 0</span></div>
+      <div class="track"><div id="barStep" class="fill fill-step"></div></div>
+    </div>
+    <div>
+      <div class="bar-row-lbl"><span>Sisa Timeout Input (5.0s)</span><span id="lblRem">5.0 s</span></div>
+      <div class="track"><div id="barRem" class="fill fill-rem" style="width:100%"></div></div>
+    </div>
+  </div>
+
+  <div class="leds">
+    <div class="led-pad" data-c="0">BIRU<br><small>PB12</small></div>
+    <div class="led-pad" data-c="1">HIJAU<br><small>PB13</small></div>
+    <div class="led-pad" data-c="2">KUNING<br><small>PB14</small></div>
+    <div class="led-pad" data-c="3">MERAH<br><small>PB15</small></div>
+  </div>
+
+  <div class="card" style="flex:1; display:flex; flex-direction:column;">
+    <div class="card-title">
+      <span>Kecepatan Menebak per Iterasi</span>
+      <span id="lblAvg">AVG: - ms</span>
+    </div>
+    <div id="logBox" class="log-box">
+      <div class="log-item" style="color:var(--muted)">Menunggu data UART (115200 bps)...</div>
+    </div>
+  </div>
+
+  <div class="footer-row">
+    <span id="uartStat" class="uart-badge">UART: Disconnected</span>
+    <span class="uart-badge">PA9 TX→RX | PA10 RX←TX</span>
+  </div>
+</div>
+
+<script>
+const COLOR_NAMES = ["BIRU", "HIJAU", "KUNING", "MERAH"];
+const btnConnect = document.getElementById("btnConnect");
+const uartStat   = document.getElementById("uartStat");
+const banner     = document.getElementById("banner");
+const bannerMain = document.getElementById("bannerMain");
+const bannerSub  = document.getElementById("bannerSub");
+const logBox     = document.getElementById("logBox");
+
+let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0;
+
+function fmtSec(ms) { return (ms / 1000).toFixed(1) + " s"; }
+
+function setLeds(col) {
+  document.querySelectorAll(".led-pad").forEach(el => {
+    const idx = Number(el.dataset.c);
+    el.classList.toggle("on", col === idx || col === 99);
+  });
+}
+
+function addLog(lvl, step, pat, col, ok, rtMs) {
+  if (iterCount === 0) logBox.innerHTML = "";
+  iterCount++;
+  const cname = COLOR_NAMES[col] || "-";
+  const div = document.createElement("div");
+  div.className = "log-item " + (ok ? "ok" : "err");
+  div.innerHTML = `
+    <span><b>#${iterCount}</b> L${lvl} (${step}/${pat}) • ${cname}</span>
+    <span><b>${rtMs} ms</b> <span class="pill ${ok ? "ok" : "err"}">${ok ? "BENAR" : "SALAH"}</span></span>
+  `;
+  logBox.prepend(div);
+}
+
+function handlePacket(p) {
+  document.getElementById("valLvl").textContent = `${p.lvl} / ${p.maxl}`;
+  document.getElementById("lblDiff").textContent = p.dname;
+  document.getElementById("valTot").textContent = fmtSec(p.tot);
+  document.getElementById("lblAvg").textContent = p.avg > 0 ? `AVG: ${p.avg} ms` : "AVG: - ms";
+
+  document.querySelectorAll(".diff-btn").forEach(b => {
+    b.classList.toggle("active", Number(b.dataset.d) === p.diff);
+  });
+
+  const completedLvls = (p.st === "VICTORY") ? p.maxl : (p.st === "LVL_OK" ? p.lvl : Math.max(0, p.lvl - 1));
+  const lvlPct = Math.round((completedLvls / p.maxl) * 100);
+  document.getElementById("barLvl").style.width = lvlPct + "%";
+  document.getElementById("lblLvlPct").textContent = `${completedLvls}/${p.maxl} (${lvlPct}%)`;
+
+  const stepPct = p.pat > 0 ? Math.round((p.step / p.pat) * 100) : 0;
+  document.getElementById("barStep").style.width = stepPct + "%";
+  document.getElementById("lblStep").textContent = `${p.step} / ${p.pat}`;
+
+  const remPct = p.st === "WAIT" ? Math.round((p.rem / 5000) * 100) : 0;
+  document.getElementById("barRem").style.width = remPct + "%";
+  document.getElementById("lblRem").textContent = p.st === "WAIT" ? fmtSec(p.rem) : "-";
+
+  if (p.ev === "SHOW" || p.ev === "HIT_OK") setLeds(p.col);
+  else if (p.ev === "VICTORY") setLeds(99);
+  else if (p.ev === "WRONG" || p.ev === "TIMEOUT") setLeds(3);
+  else setLeds(-1);
+
+  if (p.ev === "START") {
+    iterCount = 0;
+    logBox.innerHTML = `<div class="log-item" style="color:var(--muted)">Game dimulai (${p.dname})...</div>`;
+  }
+  if (p.ev === "HIT_OK" || p.ev === "LVL_CLEAR" || p.ev === "VICTORY") {
+    document.getElementById("valRt").textContent = `${p.rt} ms`;
+    addLog(p.lvl, p.step, p.pat, p.col, true, p.rt);
+  } else if (p.ev === "WRONG" || p.ev === "TIMEOUT") {
+    document.getElementById("valRt").textContent = `${p.rt} ms`;
+    addLog(p.lvl, Math.min(p.step + 1, p.pat), p.pat, p.col, false, p.rt);
+  }
+
+  banner.className = "banner";
+  if (p.st === "SELECT") {
+    bannerMain.textContent = "PILIH DIFFICULTY";
+    bannerSub.textContent  = "Tekan Biru/Hijau/Kuning/Merah di board atau klik menu";
+  } else if (p.st === "SHOW" || p.st === "GEN" || p.st === "START") {
+    bannerMain.textContent = `PERHATIKAN POLA (${p.dname})`;
+    bannerSub.textContent  = `Level ${p.lvl}/${p.maxl} • Panjang ${p.pat} warna`;
+  } else if (p.st === "WAIT") {
+    if (p.ok === 1) {
+      banner.classList.add("ok");
+      bannerMain.textContent = `BENAR! (${p.rt} ms)`;
+      bannerSub.textContent  = `Lanjut tebakan ${p.step + 1} dari ${p.pat}`;
+    } else {
+      bannerMain.textContent = "GILIRAN KAMU!";
+      bannerSub.textContent  = `Tebak ${p.pat} warna (timeout 5 detik/tombol)`;
+    }
+  } else if (p.st === "LVL_OK") {
+    banner.classList.add("ok");
+    bannerMain.textContent = `LEVEL ${p.lvl} BERHASIL!`;
+    bannerSub.textContent  = `Kecepatan: ${p.rt} ms • Jeda lihat stat (${fmtSec(p.rem)})`;
+  } else if (p.st === "VICTORY") {
+    banner.classList.add("win");
+    bannerMain.textContent = "MENANG! VICTORY!";
+    bannerSub.textContent  = `5 Level Tuntas! Total Waktu: ${fmtSec(p.tot)} • Tekan Menu (PB10)`;
+  } else if (p.st === "GAMEOVER") {
+    banner.classList.add("err");
+    bannerMain.textContent = p.ev === "TIMEOUT" ? "KALAH (TIME OUT!)" : "KALAH (SALAH TEBAK!)";
+    bannerSub.textContent  = `Tumbang di L${p.lvl}/${p.maxl} • Total Waktu: ${fmtSec(p.tot)} • Tekan Menu (PB10)`;
+  }
+}
+
+async function sendCmd(ch) {
+  if (!writer) return;
+  try {
+    await writer.write(new TextEncoder().encode(ch));
+  } catch (e) { console.error(e); }
+}
+
+document.getElementById("btnReset").addEventListener("click", () => sendCmd("r"));
+
+btnConnect.addEventListener("click", async () => {
+  if (!("serial" in navigator)) {
+    alert("Browser ini tidak mendukung Web Serial API. Gunakan Chrome/Edge lewat http://localhost (start_ui.bat).");
+    return;
+  }
+  if (port) {
+    try { await reader?.cancel(); await port.close(); } catch {}
+    port = null; writer = null; reader = null;
+    btnConnect.textContent = "Connect UART";
+    btnConnect.classList.remove("connected");
+    uartStat.textContent = "UART: Disconnected";
+    return;
+  }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    btnConnect.textContent = "Connected ✓";
+    btnConnect.classList.add("connected");
+    uartStat.textContent = "UART: Connected @ 115200";
+    const decoder = new TextDecoder();
+    reader = port.readable.getReader();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      rxBuf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = rxBuf.indexOf("\n")) !== -1) {
+        const line = rxBuf.slice(0, nl).trim();
+        rxBuf = rxBuf.slice(nl + 1);
+        if (line.startsWith("{")) {
+          try { handlePacket(JSON.parse(line)); } catch {}
+        }
+      }
+    }
+  } catch (err) {
+    uartStat.textContent = "UART Error: " + err.message;
+  }
+});
+</script>
+</body>
+</html>
