@@ -25,9 +25,9 @@
 #define BTN_START_ID        4U
 #define MAX_LEVELS          5U
 #define MAX_PAT             6U
-#define PRESS_DEB_MS        22U         /* Anti-glitch tekan 22 ms */
-#define REL_DEB_MS          60U         /* Anti-double-touch lepas 60 ms */
-#define BTN_COOLDOWN_MS     160U        /* Jeda minimum re-trigger tombol yang sama */
+#define PRESS_DEB_MS        10U         /* Anti-glitch tekan 10 ms (cepat & bebas delay) */
+#define REL_DEB_MS          50U         /* Anti-double-touch lepas 50 ms */
+#define BTN_COOLDOWN_MS     140U        /* Jeda minimum re-trigger tombol yang sama */
 #define TIMEOUT_MS          5000U
 #define LEVEL_PAUSE_MS      2500U       /* Jeda lihat statistik tiap level selesai */
 #define LFSR_POLY           0x80200003UL
@@ -142,8 +142,11 @@ static volatile uint8_t  btn_cnt[5], btn_stable, btn_flag, btn_id;
 static const SfxStep_t * volatile sfx_ptr;
 static volatile uint8_t  sfx_idx, sfx_len, sfx_sync_led;
 
-static uint8_t  lcd_addr = 0x4EU, lcd_ok;
-static char     vfb[16][2];
+static uint8_t  lcd_addr = 0x4EU, lcd_ok, cgram_valid;
+static char     vfb[16][2], prev_cgram[8];
+static volatile uint8_t  uart_tx_buf[512], uart_rx_buf[32];
+static volatile uint16_t uart_tx_head, uart_tx_tail;
+static volatile uint8_t  uart_rx_head, uart_rx_tail;
 static uint32_t rt_start_us, rt_us, lfsr = 0xA5C35A3CUL;
 static uint32_t game_start_ms, game_total_ms, sum_rt_ms, last_lcd_sec;
 static uint16_t guess_cnt;
@@ -199,10 +202,10 @@ static void hw_init(void) {
     GPIOA->AFR[1]  = (GPIOA->AFR[1]  & ~0x00000FF0UL) | 0x00000770UL;
     GPIOA->BSRR    = LED_ALL_RST_BSRR | BUZ_RST;
 
-    /* USART1: 115200 bps 8N1 @ PCLK2 = 16 MHz */
+    /* USART1: 115200 bps 8N1 @ PCLK2 = 16 MHz + Non-blocking RXNE IRQ */
     USART1->CR1 = 0U;
     USART1->BRR = UART_BAUD_BRR_115K;
-    USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
+    USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE;
 
     i2c_bus_recover();
 
@@ -229,6 +232,7 @@ static void hw_init(void) {
     EXTI->IMR  |=  BTN_ALL_MASK;
 
     NVIC_SetPriority(TIM3_IRQn, 1U);      NVIC_EnableIRQ(TIM3_IRQn);
+    NVIC_SetPriority(USART1_IRQn, 2U);    NVIC_EnableIRQ(USART1_IRQn);
     NVIC_SetPriority(EXTI15_10_IRQn, 2U); NVIC_EnableIRQ(EXTI15_10_IRQn);
 #if BUZZER_PASSIVE
     NVIC_SetPriority(TIM4_IRQn, 3U);      NVIC_EnableIRQ(TIM4_IRQn);
@@ -299,8 +303,39 @@ static uint8_t put_u32(char *dst, uint32_t v, uint8_t pad2) {
 }
 
 static void uart_putc(char c) {
-    for (uint32_t g = 5000U; (USART1->SR & USART_SR_TXE) == 0U && g > 0U; g--) { }
-    USART1->DR = (uint8_t)c;
+    for (;;) {
+        __disable_irq();
+        uint16_t next = (uint16_t)((uart_tx_head + 1U) & 511U);
+        if (next != uart_tx_tail) {
+            uart_tx_buf[uart_tx_head] = (uint8_t)c;
+            uart_tx_head = next;
+            USART1->CR1 |= USART_CR1_TXEIE;
+            __enable_irq();
+            return;
+        }
+        __enable_irq();
+    }
+}
+
+void USART1_IRQHandler(void) {
+    uint32_t sr = USART1->SR;
+    if ((sr & (USART_SR_RXNE | USART_SR_ORE)) != 0U) {
+        uint8_t b = (uint8_t)USART1->DR;
+        uint8_t next = (uint8_t)((uart_rx_head + 1U) & 31U);
+        if (next != uart_rx_tail) {
+            uart_rx_buf[uart_rx_head] = b;
+            uart_rx_head = next;
+        }
+    }
+    if ((USART1->CR1 & USART_CR1_TXEIE) != 0U && (sr & USART_SR_TXE) != 0U) {
+        if (uart_tx_tail != uart_tx_head) {
+            USART1->DR = uart_tx_buf[uart_tx_tail];
+            uart_tx_tail = (uint16_t)((uart_tx_tail + 1U) & 511U);
+        } else {
+            USART1->CR1 &= ~USART_CR1_TXEIE;
+        }
+    }
+    __DSB();
 }
 
 static void uart_puts(const char *s) { while (*s) uart_putc(*s++); }
@@ -431,6 +466,7 @@ static void lcd_init(void) {
     (void)lcd_byte(0x01U, 0U); delay_us(4000U);
     (void)lcd_byte(0x06U, 0U);
     (void)lcd_byte(0x0CU, 0U);
+    cgram_valid = 0U;
 }
 
 static void vfb_clear(void) {
@@ -484,8 +520,11 @@ static void lcd_vflush(void) {
                 if (found == 0xFFU && n_used < 8U) {
                     found = n_used;
                     used[n_used++] = ch;
-                    lcd_upload_vglyph(found, ch);
-                    if (!lcd_ok) return;
+                    if (!cgram_valid || prev_cgram[found] != ch) {
+                        lcd_upload_vglyph(found, ch);
+                        if (!lcd_ok) { cgram_valid = 0U; return; }
+                        prev_cgram[found] = ch;
+                    }
                 }
                 if (found != 0xFFU) code = found;
             }
@@ -502,10 +541,11 @@ static void lcd_vflush(void) {
     for (uint8_t i = 0U; i < 16U; i++) {
         if (lcd_byte(out0[i], 1U)) { lcd_ok = 0U; return; }
     }
-    if (lcd_byte(0xC0U, 0U)) { lcd_ok = 0U; return; }
+    if (lcd_byte(0xC0U, 0U)) { lcd_ok = 0U; cgram_valid = 0U; return; }
     for (uint8_t i = 0U; i < 16U; i++) {
-        if (lcd_byte(out1[i], 1U)) { lcd_ok = 0U; return; }
+        if (lcd_byte(out1[i], 1U)) { lcd_ok = 0U; cgram_valid = 0U; return; }
     }
+    cgram_valid = 1U;
 }
 
 static void lcd_vmenu(uint8_t hl_idx) {
@@ -691,13 +731,15 @@ static uint8_t pop_btn(uint8_t *id, uint32_t *ts) {
     uint8_t ok;
     __disable_irq();
     ok = btn_flag;
-    if (ok) { btn_flag = 0U; *id = btn_id; *ts = btn_ts_us; }
-    __enable_irq();
-    if (!ok && (USART1->SR & USART_SR_RXNE) != 0U) {
-        char ch = (char)USART1->DR;
-        if (ch >= '1' && ch <= '4') { *id = (uint8_t)(ch - '1'); *ts = TIM2->CNT; return 1U; }
-        if (ch == 'r' || ch == 'R') { *id = BTN_START_ID; *ts = TIM2->CNT; return 1U; }
+    if (ok) {
+        btn_flag = 0U; *id = btn_id; *ts = btn_ts_us;
+    } else if (uart_rx_tail != uart_rx_head) {
+        char ch = (char)uart_rx_buf[uart_rx_tail];
+        uart_rx_tail = (uint8_t)((uart_rx_tail + 1U) & 31U);
+        if (ch >= '1' && ch <= '4') { *id = (uint8_t)(ch - '1'); *ts = TIM2->CNT; ok = 1U; }
+        else if (ch == 'r' || ch == 'R') { *id = BTN_START_ID; *ts = TIM2->CNT; ok = 1U; }
     }
+    __enable_irq();
     return ok;
 }
 
@@ -718,10 +760,10 @@ static void start_game_with_diff(Diff_t d, uint32_t ts) {
     game_start_ms = ms_tick; game_total_ms = 0U;
     set_u32(&led_timer, 0U); led_all();
     sfx_play(sfx_start, 2U, 0U);
-    lcd_vplay('>', 0U);
     set_u32(&st_timer, 550U);
     go_state(ST_WAIT_RAND);
     uart_emit("START", 0U);
+    lcd_vplay('>', 0U);
 }
 
 static void reset_to_idle(void) {
@@ -737,10 +779,10 @@ static void fail_game(const char *ev_tag) {
     last_ok = 0;
     set_u32(&led_timer, 0U); led_red();
     sfx_play(sfx_pacman_death, (uint8_t)(sizeof(sfx_pacman_death) / sizeof(sfx_pacman_death[0])), 0U);
-    lcd_vend('X', game_total_ms);
     set_u32(&st_timer, 400U);          /* Cegah kepencet ganda saat baru kalah */
     go_state(ST_GAME_OVER);
     uart_emit(ev_tag, 0U);
+    lcd_vend('X', game_total_ms);
 }
 
 /* --- Main 9-State Non-Blocking FSM --- */
@@ -754,9 +796,9 @@ int main(void) {
         case ST_IDLE:
             if (st_entry) {
                 st_entry = 0U; sub_step = 0U; sfx_stop(); btn_flush();
-                lcd_vmenu(0U);
                 set_u32(&st_timer, 0U);
                 uart_emit("MENU", 0U);
+                lcd_vmenu(0U);
             } else if (pop_btn(&ev, &ts)) {
                 /* PB10 hanya Reset; mulai game wajib pilih salah satu tombol difficulty */
                 if (ev < 4U) start_game_with_diff((Diff_t)ev, ts);
@@ -791,9 +833,9 @@ int main(void) {
                 pat_buf[i] = c;
             }
             play_i = 0U; in_i = 0U; last_ok = -1; last_col = -1;
-            lcd_vplay('>', get_total_ms());
             go_state(ST_SHOW);
             uart_emit("GEN", 0U);
+            lcd_vplay('>', get_total_ms());
             break;
         }
 
@@ -813,12 +855,12 @@ int main(void) {
             } else if (sub_step == 2U && st_timer == 0U) {
                 if (++play_i < pat_len) { sub_step = 0U; break; }
                 in_i = 0U; btn_flush();
-                lcd_vplay('?', get_total_ms());
                 set_u32(&in_timeout, TIMEOUT_MS);
-                set_u32(&ui_tick, 120U);
+                set_u32(&ui_tick, 100U);
                 rt_start_us = TIM2->CNT;
                 go_state(ST_WAIT_IN);
                 uart_emit("TURN", TIMEOUT_MS);
+                lcd_vplay('?', get_total_ms());
             }
             break;
 
@@ -837,10 +879,10 @@ int main(void) {
                 led_set(last_btn); set_u32(&led_timer, 90U);
                 go_state(ST_CHECK);
             } else if (ui_tick == 0U) {
-                set_u32(&ui_tick, 150U);
+                set_u32(&ui_tick, 100U);
                 uint32_t tms = get_total_ms();
-                if ((tms / 1000U) != last_lcd_sec) lcd_vplay((last_ok == 1) ? '+' : '?', tms);
                 uart_emit("TICK", in_timeout);
+                if ((tms / 1000U) != last_lcd_sec) lcd_vplay((last_ok == 1) ? '+' : '?', tms);
             }
             break;
 
@@ -858,28 +900,28 @@ int main(void) {
             sfx_play(sfx_coin, (uint8_t)(sizeof(sfx_coin) / sizeof(sfx_coin[0])), 0U);
 
             if (in_i < pat_len) {
-                lcd_vplay('+', get_total_ms());
                 set_u32(&in_timeout, TIMEOUT_MS);
-                set_u32(&ui_tick, 150U);
+                set_u32(&ui_tick, 100U);
                 rt_start_us = TIM2->CNT;
                 go_state(ST_WAIT_IN);
                 uart_emit("HIT_OK", TIMEOUT_MS);
+                lcd_vplay('+', get_total_ms());
             } else if (level < MAX_LEVELS) {
                 score = level; if (score > hi_score) hi_score = score;
                 led_all(); set_u32(&led_timer, 280U);
                 sfx_play(sfx_lvl_ok, (uint8_t)(sizeof(sfx_lvl_ok) / sizeof(sfx_lvl_ok[0])), 0U);
-                lcd_vplay('*', get_total_ms());
                 set_u32(&st_timer, LEVEL_PAUSE_MS);
                 go_state(ST_LVL_UP);
                 uart_emit("LVL_CLEAR", 0U);
+                lcd_vplay('*', get_total_ms());
             } else {
                 game_total_ms = (uint32_t)(ms_tick - game_start_ms);
                 score = MAX_LEVELS; if (score > hi_score) hi_score = score;
                 sfx_play(sfx_victory, (uint8_t)(sizeof(sfx_victory) / sizeof(sfx_victory[0])), 1U);
-                lcd_vend('*', game_total_ms);
                 set_u32(&st_timer, 400U);
                 go_state(ST_VICTORY);
                 uart_emit("VICTORY", 0U);
+                lcd_vend('*', game_total_ms);
             }
             break;
         }

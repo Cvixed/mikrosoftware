@@ -42,20 +42,25 @@
 
   body {
     font-family: 'Google Sans', system-ui, -apple-system, sans-serif;
-    background: var(--surface);
+    background: var(--bg);
     color: var(--ink);
-    min-height: 100dvh;
-    overflow: hidden;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 12px 16px;
   }
 
   .console {
     width: 100%;
-    height: 100dvh;
+    max-width: 1060px;
     background: var(--surface);
-    padding: 10px 16px 12px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 14px 18px 16px;
     display: grid;
-    grid-template-rows: auto 1fr;
-    gap: 10px;
+    grid-template-rows: auto auto;
+    gap: 12px;
   }
 
   /* Top header strip */
@@ -153,13 +158,12 @@
   }
   .btn-uart.connected:hover { background: var(--green-dark); border-color: var(--green-dark); }
 
-  /* Widescreen 2-column compact full-height workspace */
+  /* Widescreen 2-column compact workspace */
   .workspace {
     display: grid;
-    grid-template-columns: 0.94fr 1.06fr;
-    gap: 12px;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
     align-items: stretch;
-    min-height: 0;
   }
 
   /* Left Stage: Status Hero + 4 Tactile Arcade Pads */
@@ -223,9 +227,9 @@
 
   .pad {
     height: 100%;
-    min-height: 110px;
+    min-height: 158px;
     border-radius: 14px;
-    padding: 12px 15px;
+    padding: 12px 14px;
     border: 2px solid transparent;
     display: flex;
     flex-direction: column;
@@ -238,8 +242,8 @@
   }
 
   .pad-head { z-index: 1; }
-  .pad-name { font-size: 18px; font-weight: 700; line-height: 1.15; }
-  .pad-role { font-size: 12px; opacity: 0.9; margin-top: 2px; }
+  .pad-name { font-size: 17px; font-weight: 700; line-height: 1.15; }
+  .pad-role { font-size: 11.5px; opacity: 0.9; margin-top: 2px; }
   .pad-foot {
     z-index: 1;
     display: flex;
@@ -256,15 +260,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 0;
+    min-height: 92px;
     position: relative;
     padding: 2px 0;
   }
   .pad-led svg {
-    width: clamp(128px, 21vh, 210px);
-    height: clamp(128px, 21vh, 210px);
-    max-width: 100%;
-    max-height: 100%;
+    width: 104px;
+    height: 104px;
     overflow: visible;
     transition: transform 0.12s ease, filter 0.12s ease;
   }
@@ -464,6 +466,22 @@
   .diff-pill.active[data-d="2"] { background: var(--yellow); border-color: var(--yellow-dark); color: #241700; }
   .diff-pill.active[data-d="3"] { background: var(--red); border-color: var(--red-dark); color: #fff; }
 
+  .rt-summary {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .rt-chip {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 7px 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .rt-chip small { display: block; font-size: 11px; color: var(--muted); }
+  .rt-chip strong { font-size: 14px; font-weight: 700; }
+
   .log-wrap {
     flex: 1;
     display: flex;
@@ -472,8 +490,7 @@
   }
 
   .log-list {
-    flex: 1;
-    min-height: 0;
+    height: 178px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -509,12 +526,8 @@
     text-align: center;
   }
 
-  @media (max-width: 920px) {
-    body { overflow: auto; }
-    .console { height: auto; min-height: 100dvh; }
+  @media (max-width: 860px) {
     .workspace { grid-template-columns: 1fr; }
-    .pad-grid { grid-template-rows: auto auto; }
-    .log-wrap { min-height: 260px; }
     .diff-pills { grid-template-columns: repeat(2, 1fr); }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -561,7 +574,7 @@
       </div>
 
       <div class="pad-grid" role="group" aria-label="Tombol warna sekaligus pemilih tingkat kesulitan">
-        <button class="pad" data-c="0" onclick="sendCmd('1')">
+        <button class="pad" data-c="0">
           <div class="pad-head">
             <div class="pad-name">Biru</div>
             <div class="pad-role">Easy (maks 3 warna, normal)</div>
@@ -570,7 +583,7 @@
           <div class="pad-foot"><span>PB12 / PA1</span><span class="pad-state">Mati</span></div>
         </button>
 
-        <button class="pad" data-c="1" onclick="sendCmd('2')">
+        <button class="pad" data-c="1">
           <div class="pad-head">
             <div class="pad-name">Hijau</div>
             <div class="pad-role">Normal (maks 4 warna, normal)</div>
@@ -579,7 +592,7 @@
           <div class="pad-foot"><span>PB13 / PA3</span><span class="pad-state">Mati</span></div>
         </button>
 
-        <button class="pad" data-c="2" onclick="sendCmd('3')">
+        <button class="pad" data-c="2">
           <div class="pad-head">
             <div class="pad-name">Kuning</div>
             <div class="pad-role">Hard (maks 6 warna, normal)</div>
@@ -588,7 +601,7 @@
           <div class="pad-foot"><span>PB14 / PA2</span><span class="pad-state">Mati</span></div>
         </button>
 
-        <button class="pad" data-c="3" onclick="sendCmd('4')">
+        <button class="pad" data-c="3">
           <div class="pad-head">
             <div class="pad-name">Merah</div>
             <div class="pad-role">Impossible (maks 6 warna, sangat cepat)</div>
@@ -639,8 +652,13 @@
 
       <div class="section-box log-wrap">
         <h2>Kecepatan menebak tiap iterasi <span id="lblLastRt">Terakhir: - ms</span></h2>
+        <div class="rt-summary">
+          <div class="rt-chip"><small>Tercepat</small><strong id="statBest">- ms</strong></div>
+          <div class="rt-chip"><small>Rata-rata</small><strong id="statAvg">- ms</strong></div>
+          <div class="rt-chip"><small>Total tebakan</small><strong id="statCnt">0 kali</strong></div>
+        </div>
         <div id="logList" class="log-list">
-          <div class="empty-state">Hubungkan port UART USB-TTL lalu tekan salah satu tombol warna untuk memulai permainan.</div>
+          <div class="empty-state">Hubungkan port UART USB-TTL lalu tekan tombol warna untuk bermain.</div>
         </div>
       </div>
     </div>
@@ -661,7 +679,7 @@ const statusDesc   = document.getElementById("statusDesc");
 const statusSpeed  = document.getElementById("statusSpeed");
 const logList      = document.getElementById("logList");
 
-let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0;
+let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0, bestRt = null;
 let soundEnabled = true, audioCtx = null, padFlashTimer = null;
 
 function createLedSvg() {
@@ -788,6 +806,9 @@ function setPadsLit(col, holdMs = 0) {
 function appendLog(lvl, step, pat, col, ok, rtMs) {
   if (iterCount === 0) logList.innerHTML = "";
   iterCount++;
+  if (ok && (bestRt === null || rtMs < bestRt)) bestRt = rtMs;
+  document.getElementById("statBest").textContent = bestRt !== null ? `${bestRt} ms` : "- ms";
+  document.getElementById("statCnt").textContent = `${iterCount} kali`;
   const row = document.createElement("div");
   row.className = "log-row";
   const dotColor = (col >= 0 && col < 4) ? COLOR_VARS[col] : "#9aa5b1";
@@ -815,6 +836,7 @@ function handlePacket(p) {
   document.getElementById("valLvl").textContent = `L${p.lvl} / ${p.maxl}`;
   document.getElementById("valTot").textContent = fmtClock(p.tot);
   statusSpeed.textContent = p.avg > 0 ? `Rata-rata ${p.avg} ms` : "Rata-rata - ms";
+  document.getElementById("statAvg").textContent = p.avg > 0 ? `${p.avg} ms` : "- ms";
 
   document.querySelectorAll(".diff-pill").forEach(el => {
     el.classList.toggle("active", Number(el.dataset.d) === p.diff);
@@ -855,7 +877,10 @@ function handlePacket(p) {
     playTone(1318.5, 90, "square", 0.06);
     setTimeout(() => playTone(2093.0, 140, "square", 0.06), 95);
     iterCount = 0;
-    logList.innerHTML = `<div class="empty-state">Permainan dimulai pada mode ${p.dname}. Catatan kecepatan muncul saat kamu menebak.</div>`;
+    bestRt = null;
+    document.getElementById("statBest").textContent = "- ms";
+    document.getElementById("statCnt").textContent = "0 kali";
+    logList.innerHTML = `<div class="empty-state">Permainan dimulai (${p.dname}). Catatan kecepatan muncul saat kamu menebak.</div>`;
   }
   if (p.ev === "HIT_OK" || p.ev === "LVL_CLEAR") {
     playClip("coin");
@@ -902,12 +927,35 @@ function handlePacket(p) {
   }
 }
 
+const textEncoder = new TextEncoder();
+
 async function sendCmd(ch) {
   if (!writer) return;
-  try { await writer.write(new TextEncoder().encode(ch)); } catch {}
+  try { await writer.write(textEncoder.encode(ch)); } catch {}
 }
 
-document.getElementById("btnReset").addEventListener("click", () => sendCmd("r"));
+function handlePadPress(ch, col) {
+  ensureAudioCtx();
+  setPadsLit(col, 140);
+  sendCmd(ch);
+}
+
+document.querySelectorAll(".pad").forEach(el => {
+  const col = Number(el.dataset.c);
+  const cmd = String(col + 1);
+  el.addEventListener("pointerdown", e => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    handlePadPress(cmd, col);
+  });
+  el.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handlePadPress(cmd, col);
+    }
+  });
+});
+
+document.getElementById("btnReset").addEventListener("pointerdown", () => sendCmd("r"));
 
 btnConnect.addEventListener("click", async () => {
   if (!("serial" in navigator)) {
