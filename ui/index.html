@@ -483,20 +483,72 @@
   .rt-chip strong { font-size: 14px; font-weight: 700; }
 
   .log-wrap {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .log-list {
+    height: 114px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-right: 2px;
+  }
+
+  .serial-box {
     flex: 1;
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
-
-  .log-list {
-    height: 178px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
+  .serial-meta {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
     gap: 6px;
-    padding-right: 2px;
+    margin-bottom: 8px;
   }
+  .serial-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .serial-pill strong { font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+  .serial-led {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #9aa5b1;
+    flex-shrink: 0;
+  }
+  .serial-led.on { background: var(--green); }
+  .serial-led.rx { background: var(--blue); }
+  .serial-stream {
+    flex: 1;
+    min-height: 76px;
+    max-height: 96px;
+    overflow-y: auto;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 6px 9px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+  .serial-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .serial-line.tx { color: var(--blue-dark); }
+  .serial-line.err { color: var(--red-dark); }
+  .serial-ts { color: var(--muted); margin-right: 6px; }
 
   .log-row {
     display: grid;
@@ -658,7 +710,20 @@
           <div class="rt-chip"><small>Total tebakan</small><strong id="statCnt">0 kali</strong></div>
         </div>
         <div id="logList" class="log-list">
-          <div class="empty-state">Hubungkan port UART USB-TTL lalu tekan tombol warna untuk bermain.</div>
+          <div class="empty-state">Belum ada tebakan. Tekan tombol warna di board untuk memulai.</div>
+        </div>
+      </div>
+
+      <div class="section-box serial-box">
+        <h2>Status pembacaan serial <span id="serialPinNote">PA9 TX · PA10 RX · 115200 8N1</span></h2>
+        <div class="serial-meta">
+          <div class="serial-pill"><span id="dotConn" class="serial-led"></span><strong id="serLink">Terputus</strong></div>
+          <div class="serial-pill"><span>RX</span><strong id="serRxCnt">0 pkt</strong></div>
+          <div class="serial-pill"><span>Event</span><strong id="serLastEv">-</strong></div>
+          <div class="serial-pill"><span>TX</span><strong id="serLastTx">-</strong></div>
+        </div>
+        <div id="serialStream" class="serial-stream">
+          <div class="serial-line"><span class="serial-ts">--:--:--</span>Menunggu koneksi Web Serial...</div>
         </div>
       </div>
     </div>
@@ -679,7 +744,27 @@ const statusDesc   = document.getElementById("statusDesc");
 const statusSpeed  = document.getElementById("statusSpeed");
 const logList      = document.getElementById("logList");
 
-let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0, bestRt = null;
+let port = null, writer = null, reader = null, rxBuf = "", iterCount = 0, bestRt = null, rxCount = 0;
+
+function logSerial(dir, msg, cls = "") {
+  const stream = document.getElementById("serialStream");
+  if (stream.firstElementChild && stream.firstElementChild.textContent.includes("Menunggu koneksi")) {
+    stream.innerHTML = "";
+  }
+  const now = new Date();
+  const ts = now.toTimeString().slice(0, 8);
+  const line = document.createElement("div");
+  line.className = "serial-line" + (cls ? " " + cls : "");
+  line.innerHTML = `<span class="serial-ts">${ts} [${dir}]</span>`;
+  line.appendChild(document.createTextNode(msg));
+  stream.prepend(line);
+  while (stream.children.length > 25) stream.removeChild(stream.lastElementChild);
+}
+
+function setSerialStatus(connected, label) {
+  document.getElementById("dotConn").className = "serial-led" + (connected ? " on" : "");
+  document.getElementById("serLink").textContent = label;
+}
 let soundEnabled = true, audioCtx = null, padFlashTimer = null;
 
 function createLedSvg() {
@@ -833,6 +918,13 @@ function updateLevelSegments(lvl, maxl, st) {
 }
 
 function handlePacket(p) {
+  rxCount++;
+  document.getElementById("serRxCnt").textContent = `${rxCount} pkt`;
+  document.getElementById("serLastEv").textContent = p.ev || "-";
+  const dot = document.getElementById("dotConn");
+  dot.classList.add("rx");
+  setTimeout(() => dot.classList.remove("rx"), 70);
+
   document.getElementById("valLvl").textContent = `L${p.lvl} / ${p.maxl}`;
   document.getElementById("valTot").textContent = fmtClock(p.tot);
   statusSpeed.textContent = p.avg > 0 ? `Rata-rata ${p.avg} ms` : "Rata-rata - ms";
@@ -930,7 +1022,12 @@ function handlePacket(p) {
 const textEncoder = new TextEncoder();
 
 async function sendCmd(ch) {
-  if (!writer) return;
+  if (!writer) {
+    logSerial("TX", `Gagal kirim '${ch}' (port belum terhubung)`, "err");
+    return;
+  }
+  document.getElementById("serLastTx").textContent = ch;
+  logSerial("TX", `Kirim perintah '${ch}'`, "tx");
   try { await writer.write(textEncoder.encode(ch)); } catch {}
 }
 
@@ -968,6 +1065,8 @@ btnConnect.addEventListener("click", async () => {
     btnConnect.textContent = "Hubungkan UART";
     btnConnect.classList.remove("connected");
     uartState.textContent = "STM32F411 UART 115200 bps · Terputus";
+    setSerialStatus(false, "Terputus");
+    logSerial("SYS", "Port serial diputuskan");
     return;
   }
   try {
@@ -977,6 +1076,10 @@ btnConnect.addEventListener("click", async () => {
     btnConnect.textContent = "UART Terhubung";
     btnConnect.classList.add("connected");
     uartState.textContent = "STM32F411 UART 115200 bps · Terhubung";
+    setSerialStatus(true, "Terhubung");
+    rxCount = 0;
+    document.getElementById("serRxCnt").textContent = "0 pkt";
+    logSerial("SYS", "Port serial dibuka @ 115200 bps");
     const decoder = new TextDecoder();
     reader = port.readable.getReader();
     while (true) {
@@ -988,14 +1091,26 @@ btnConnect.addEventListener("click", async () => {
         const line = rxBuf.slice(0, nl).trim();
         rxBuf = rxBuf.slice(nl + 1);
         if (line.startsWith("{")) {
-          try { handlePacket(JSON.parse(line)); } catch {}
+          try {
+            const pkt = JSON.parse(line);
+            handlePacket(pkt);
+            if (pkt.ev !== "TICK" && pkt.ev !== "LVL_WAIT") {
+              logSerial("RX", `${pkt.ev} st=${pkt.st} L${pkt.lvl} step=${pkt.step}/${pkt.pat} rt=${pkt.rt}ms`);
+            }
+          } catch {
+            logSerial("RX", `JSON tidak valid: ${line.slice(0, 48)}`, "err");
+          }
+        } else if (line.length > 0) {
+          logSerial("RX", line);
         }
       }
     }
   } catch (err) {
+    setSerialStatus(false, "Gagal");
     uartState.textContent = err.name === "NotFoundError"
       ? "STM32F411 UART 115200 bps · Pemilihan port dibatalkan"
       : "Gagal terhubung: " + err.message;
+    logSerial("SYS", err.name === "NotFoundError" ? "Pemilihan port dibatalkan" : err.message, "err");
   }
 });
 </script>
