@@ -19,14 +19,14 @@ if not defined PY_CMD (
     python -c "import sys" >nul 2>&1 && set "PY_CMD=python"
 )
 
-if not defined PY_CMD (
-    echo [ERROR] Python tidak ditemukan di PATH, Launcher py, maupun PlatformIO.
-    pause
-    exit /b 1
-)
-
-echo Menggunakan: %PY_CMD%
 echo Starting Color Memory Console UI on http://127.0.0.1:8765 ...
 start "" "http://127.0.0.1:8765/index.html"
-%PY_CMD% -m http.server 8765 --bind 127.0.0.1
+
+if defined PY_CMD (
+    echo Menggunakan Python: %PY_CMD%
+    %PY_CMD% -m http.server 8765 --bind 127.0.0.1
+) else (
+    echo Python tidak terpasang — memakai built-in Windows PowerShell server...
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0serve_win.ps1" -Port 8765
+)
 pause
